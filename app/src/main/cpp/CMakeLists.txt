@@ -1,9 +1,10 @@
 cmake_minimum_required(VERSION 3.22)
 project(streamy_lame)
 
-# encoder-only libmp3lame (decoder + mpglib disabled at host configure time via
-# --disable-decoder; config.h has HAVE_MPGLIB undef'd, so the mpglib_interface.c
-# translation unit is empty and is intentionally NOT vendored).
+# encoder-only libmp3lame 4.1beta1. The decoder (mpglib) is not vendored and
+# mpglib_interface.c is left out, so the glob below is exactly the encoder. The vector/
+# SIMD sources are not vendored either: config.h has HAVE_SSE2/AVX2/AVX512/NEON_INTRINSICS
+# undefined, so the scalar C paths are used (see the note at the top of config.h).
 file(GLOB LAME_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/lame/libmp3lame/*.c")
 
 add_library(mp3lame_static STATIC ${LAME_SOURCES})

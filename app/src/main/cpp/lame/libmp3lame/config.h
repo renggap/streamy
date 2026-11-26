@@ -1,6 +1,20 @@
 /* config.h.  Generated from config.h.in by configure.  */
 /* config.h.in.  Generated from configure.ac by autoheader.  */
 
+/*
+ * Streamy: generated for LAME 4.1beta1 by running its own ./configure on an x86-64
+ * Linux host (--disable-decoder --disable-frontend), then switching OFF the macros
+ * that describe that HOST and not the Android target:
+ *   HAVE_SSE2/AVX2/AVX512_INTRINSICS  x86-only SIMD paths (libmp3lame/vector/ is not
+ *                                     compiled here; the scalar C code is used, as in 4.0)
+ *   HAVE_FEENABLEEXCEPT, HAVE_FPU_CONTROL_H
+ *                                     glibc FPU-trap debug helpers; bionic has neither
+ *   HAVE_VCSREVISION_H                no vcsrevision.h in the release tarball
+ * HAVE_NEON_INTRINSICS is deliberately left off as well: 4.1 has ARM NEON table code,
+ * but enabling it changes the encoder and needs an on-device listen first.
+ * Everything else is true on Android (bionic) too, and the NDK build is the proof.
+ */
+
 
 #ifndef LAME_CONFIG_H
 #define LAME_CONFIG_H
@@ -18,17 +32,20 @@
 /* alot of debug output */
 /* #undef DEBUG */
 
-/* allow to compute a more accurate replaygain value */
-/* #undef DECODE_ON_THE_FLY */
-
-/* double is faster than float on Alpha */
-/* #undef FLOAT */
-
 /* Define to 1 if you have 'alloca', as a function or macro. */
 #define HAVE_ALLOCA 1
 
 /* Define to 1 if <alloca.h> works. */
 #define HAVE_ALLOCA_H 1
+
+/* Define to 1 if you have the <asm/hwcap.h> header file. */
+/* #undef HAVE_ASM_HWCAP_H */
+
+/* Define if AVX2 intrinsics work. */
+#undef HAVE_AVX2_INTRINSICS
+
+/* Define if AVX-512 intrinsics work. */
+#undef HAVE_AVX512_INTRINSICS
 
 /* Define to 1 if you have the <dlfcn.h> header file. */
 #define HAVE_DLFCN_H 1
@@ -36,11 +53,26 @@
 /* we link against libefence */
 /* #undef HAVE_EFENCE */
 
+/* Define to 1 if you have the 'elf_aux_info' function. */
+/* #undef HAVE_ELF_AUX_INFO */
+
 /* Define to 1 if you have the <errno.h> header file. */
 #define HAVE_ERRNO_H 1
 
 /* Define to 1 if you have the <fcntl.h> header file. */
 #define HAVE_FCNTL_H 1
+
+/* Define to 1 if you have the 'feenableexcept' function. */
+#undef HAVE_FEENABLEEXCEPT
+
+/* Define to 1 if you have the <fenv.h> header file. */
+#define HAVE_FENV_H 1
+
+/* Define to 1 if you have the <fpu_control.h> header file. */
+#undef HAVE_FPU_CONTROL_H
+
+/* Define to 1 if you have the 'getauxval' function. */
+#define HAVE_GETAUXVAL 1
 
 /* Define to 1 if you have the 'gettimeofday' function. */
 #define HAVE_GETTIMEOFDAY 1
@@ -58,41 +90,6 @@
 /* #undef HAVE_IEEE754_FLOAT64_T */
 #ifndef HAVE_IEEE754_FLOAT64_T
 	typedef double ieee754_float64_t;
-#endif
-
-/* system has 80 bit floats */
-#define HAVE_IEEE854_FLOAT80 1
-
-/* add ieee854_float80_t type */
-/* #undef HAVE_IEEE854_FLOAT80_T */
-#ifndef HAVE_IEEE854_FLOAT80_T
-	typedef long double ieee854_float80_t;
-#endif
-
-/* add int16_t type */
-#define HAVE_INT16_T 1
-#ifndef HAVE_INT16_T
-	typedef short int16_t;
-#endif
-
-/* add int32_t type */
-#define HAVE_INT32_T 1
-#ifndef HAVE_INT32_T
-#define A_INT32_T int
-	typedef A_INT32_T int32_t;
-#endif
-
-/* add int64_t type */
-#define HAVE_INT64_T 1
-#ifndef HAVE_INT64_T
-#define A_INT64_T long
-	typedef A_INT64_T int64_t;
-#endif
-
-/* add int8_t type */
-#define HAVE_INT8_T 1
-#ifndef HAVE_INT8_T
-	typedef char int8_t;
 #endif
 
 /* Define to 1 if you have the <inttypes.h> header file. */
@@ -115,23 +112,29 @@
    than 'double'. */
 #define HAVE_LONG_DOUBLE_WIDER 1
 
+/* Define to 1 if you have the <machine/elf.h> header file. */
+/* #undef HAVE_MACHINE_ELF_H */
+
 /* Define to 1 if you have the <minix/config.h> header file. */
 /* #undef HAVE_MINIX_CONFIG_H */
 
 /* set to 1 if you have libmpg123 */
 /* #undef HAVE_MPG123 */
 
-/* have nasm */
-/* #undef HAVE_NASM */
-
 /* Define to 1 if you have the <ncurses/termcap.h> header file. */
 /* #undef HAVE_NCURSES_TERMCAP_H */
+
+/* Define if ARM NEON intrinsics work. */
+/* #undef HAVE_NEON_INTRINSICS */
 
 /* Define to 1 if you have the 'nl_langinfo' function. */
 #define HAVE_NL_LANGINFO 1
 
-/* Define to 1 if you have the 'socket' function. */
+/* Define if socket, getaddrinfo and inet_ntop are usable */
 #define HAVE_SOCKET 1
+
+/* Define if SSE2 intrinsics work. */
+#undef HAVE_SSE2_INTRINSICS
 
 /* Define to 1 if you have the <stdint.h> header file. */
 #define HAVE_STDINT_H 1
@@ -148,8 +151,17 @@
 /* Define to 1 if you have the <string.h> header file. */
 #define HAVE_STRING_H 1
 
+/* Define to 1 if you have the 'strnlen' function. */
+#define HAVE_STRNLEN 1
+
 /* Define to 1 if you have the 'strtol' function. */
 #define HAVE_STRTOL 1
+
+/* Define to 1 if you have the 'sysctlbyname' function. */
+/* #undef HAVE_SYSCTLBYNAME */
+
+/* Define to 1 if you have the <sys/auxv.h> header file. */
+#define HAVE_SYS_AUXV_H 1
 
 /* Define to 1 if you have the <sys/soundcard.h> header file. */
 #define HAVE_SYS_SOUNDCARD_H 1
@@ -163,53 +175,35 @@
 /* Define to 1 if you have the <sys/types.h> header file. */
 #define HAVE_SYS_TYPES_H 1
 
+/* Define to 1 if you have the <sys/utime.h> header file. */
+/* #undef HAVE_SYS_UTIME_H */
+
 /* have termcap */
 #define HAVE_TERMCAP 1
 
 /* Define to 1 if you have the <termcap.h> header file. */
 #define HAVE_TERMCAP_H 1
 
-/* add uint16_t type */
-#define HAVE_UINT16_T 1
-#ifndef HAVE_UINT16_T
-	typedef unsigned short uint16_t;
-#endif
-
-/* add uint32_t type */
-#define HAVE_UINT32_T 1
-#ifndef HAVE_UINT32_T
-#define A_UINT32_T unsigned int
-	typedef A_UINT32_T uint32_t;
-#endif
-
-/* add uint64_t type */
-#define HAVE_UINT64_T 1
-#ifndef HAVE_UINT64_T
-#define A_UINT64_T unsigned long
-	typedef A_UINT64_T uint64_t;
-#endif
-
-/* add uint8_t type */
-#define HAVE_UINT8_T 1
-#ifndef HAVE_UINT8_T
-	typedef unsigned char uint8_t;
-#endif
-
 /* Define to 1 if you have the <unistd.h> header file. */
 #define HAVE_UNISTD_H 1
+
+/* Define to 1 if you have the 'utime' function. */
+#define HAVE_UTIME 1
+
+/* Define to 1 if you have the <utime.h> header file. */
+#define HAVE_UTIME_H 1
+
+/* Define to 1 if the build generates libmp3lame/vcsrevision.h. */
+#undef HAVE_VCSREVISION_H
 
 /* Define to 1 if you have the <wchar.h> header file. */
 #define HAVE_WCHAR_H 1
 
-/* Define if SSE intrinsics work. Disabled for the Android build (ARM uses the C path;
-   x86 SSE intrinsics aren't valid here and would leave init_xrpow_core_sse undefined). */
-/* #undef HAVE_XMMINTRIN_H */
-
 /* Define as const if the declaration of iconv() needs const. */
 #define ICONV_CONST
 
-/* check if system supports IPV6 */
-/* #undef IPV6 */
+/* Define to offer IPv6 destinations as well as IPv4 ones */
+#define IPV6 1
 
 /* requested by Frank, seems to be temporary needed for a smooth transition */
 #define LAME_LIBRARY_BUILD 1
@@ -220,9 +214,6 @@
 /* Define to the sub-directory where libtool stores uninstalled libraries. */
 #define LT_OBJDIR ".libs/"
 
-/* use MMX version of choose_table */
-/* #undef MMX_choose_table */
-
 /* build without hooks for analyzer */
 /* #undef NOANALYSIS */
 
@@ -230,13 +221,13 @@
 #define PACKAGE "lame"
 
 /* Define to the address where bug reports for this package should be sent. */
-#define PACKAGE_BUGREPORT "lame-dev@lists.sf.net"
+#define PACKAGE_BUGREPORT "lame-dev@lists.sourceforge.net"
 
 /* Define to the full name of this package. */
 #define PACKAGE_NAME "lame"
 
 /* Define to the full name and version of this package. */
-#define PACKAGE_STRING "lame 4.0"
+#define PACKAGE_STRING "lame 4.1beta1"
 
 /* Define to the one symbol short name of this package. */
 #define PACKAGE_TARNAME "lame"
@@ -245,40 +236,7 @@
 #define PACKAGE_URL ""
 
 /* Define to the version of this package. */
-#define PACKAGE_VERSION "4.0"
-
-/* The size of 'double', as computed by sizeof. */
-#define SIZEOF_DOUBLE 8
-
-/* The size of 'float', as computed by sizeof. */
-#define SIZEOF_FLOAT 4
-
-/* The size of 'int', as computed by sizeof. */
-#define SIZEOF_INT 4
-
-/* The size of 'long', as computed by sizeof. */
-#define SIZEOF_LONG 8
-
-/* The size of 'long double', as computed by sizeof. */
-#define SIZEOF_LONG_DOUBLE 16
-
-/* The size of 'long long', as computed by sizeof. */
-#define SIZEOF_LONG_LONG 8
-
-/* The size of 'short', as computed by sizeof. */
-#define SIZEOF_SHORT 2
-
-/* The size of 'unsigned int', as computed by sizeof. */
-#define SIZEOF_UNSIGNED_INT 4
-
-/* The size of 'unsigned long', as computed by sizeof. */
-#define SIZEOF_UNSIGNED_LONG 8
-
-/* The size of 'unsigned long long', as computed by sizeof. */
-#define SIZEOF_UNSIGNED_LONG_LONG 8
-
-/* The size of 'unsigned short', as computed by sizeof. */
-#define SIZEOF_UNSIGNED_SHORT 2
+#define PACKAGE_VERSION "4.1beta1"
 
 /* If using the C implementation of alloca, define if you know the
    direction of stack growth for your system; otherwise it will be
@@ -400,7 +358,7 @@
 
 
 /* Version number of package */
-#define VERSION "4.0"
+#define VERSION "4.1beta1"
 
 /* Define if using the dmalloc debugging malloc package */
 /* #undef WITH_DMALLOC */

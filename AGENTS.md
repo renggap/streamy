@@ -56,7 +56,8 @@ app/src/main/java/com/streamy/app/
   storage/ RecordingStorage (MediaStore, no storage permission)
   ui/      StreamyNavigation, HomeScreen, ServerProfilesScreen, EditProfileScreen, SettingsScreen,
            BitrateChooser, VuMeter, Theme, JokoUI, StreamyViewModel, UiText, ErrorText
-app/src/main/cpp/    vendored libmp3lame 4.0 (encoder-only; config.h preconfigured, mpglib not vendored) + lame_jni.cpp
+app/src/main/cpp/    vendored libmp3lame 4.1beta1 (encoder-only; config.h from its configure with the x86/glibc
+                     macros switched off, mpglib and vector/ not vendored) + lame_jni.cpp
 app/src/main/res/    values/ (English default), values-in/ (Indonesian, full parity), xml/, raw/lame_notice.txt
 app/src/debug/       manifest overlay: usesCleartextTraffic="true" for LAN dev servers
 app/src/play/        manifest overlay: strips REQUEST_INSTALL_PACKAGES
@@ -74,6 +75,7 @@ web/                 static site on Cloudflare Pages, Bahasa Indonesia (landing,
 ## Hard rules
 
 - **LAME is LGPL.** Vendored under `app/src/main/cpp/lame/`. Don't strip `app/src/main/res/raw/lame_notice.txt`; keep the shared-.so build model. When touching `cpp/`, verify with a full `:app:assembleDebug` (CMake glob only picks `libmp3lame/*.c`).
+- **LAME 4.1beta1 loses quality above ~2 bits per sample** (A-weighted SNR vs 4.0: equal at 16-32 kbps, 3-11 dB worse from 48 kbps at 16/22.05 kHz and from 96 kbps at 44.1/48 kHz, on speech-like material; audibility untested). Shipped anyway because the app is normally used at low bitrates. Don't raise the default bitrate or add a higher one without re-running `app/scripts/lame_ab` (`quality.py encA encB`); numbers and method in `docs/lame-4.1beta1-findings-2026-11-27.md`. `config.h` is 4.1's own configure output with the x86 SIMD and glibc macros switched off: regenerate it that way, never copy a host `config.h` verbatim.
 - **Protocol behavior is live-verified.** Ultravox handshake, XTEA auth, ADTS-wrapped AAC, in-stream `0x902` metadata are pinned by golden vectors (`UvoxXteaTest`) and live tests. Read `docs/ultravox-2.1.md`, `docs/plans/2026-07-18-uvox-finding.md`, and `docs/dj-protocols-2026-10-31.md` before changing `net/`. If a protocol change is unavoidable, keep golden vectors in sync deliberately.
 - **DJ port chain is live-derived.** SHOUTcast DJ (`DjProtocol.ULTRAVOX`): v1 on `djPort + 1`, then Ultravox on `djPort`, then `djPort + 2` (Centova convention). `FallbackSourceClient` is sticky after the first success so a reconnect never switches protocol mid-show. Don't reorder without a real `sc_trans` to test against.
 - **Title updates must not use `HttpURLConnection`.** Release builds forbid cleartext HTTP for the HTTP stack (`network_security_config.xml`); that silently killed DJ title pushes once. They go through `net/PlainHttp` over a raw socket. Spaces encode as `%20`, never `+` (`WireSafety.urlEncode`) — `+` aired literally as "Kajian+Pagi".
