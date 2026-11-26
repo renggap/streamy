@@ -116,6 +116,32 @@ class StreamTransportBackoffTest {
      *  (queue closed). That enqueue must NOT emit a spurious Backpressure state that could
      *  overwrite the terminal Idle/Error the UI already saw — same latch-and-suppress pattern
      *  the mic-busy path uses in StreamService. */
+    @Test fun queue_capacity_rides_out_a_5s_stall_at_44_1khz() {
+        // One MP3 frame is 1152 samples: 200 frames = 5.2 s at 44.1 kHz, 4.8 s at 48 kHz.
+        // The old 64 held 1.7 s and dropped live audio on a 2 s mobile-data stall.
+        val seconds = StreamTransport.CAPACITY * 1152.0 / 44_100.0
+        assertThat(seconds).isAtLeast(5.0)
+        assertThat(seconds).isAtMost(6.0)
+    }
+
+    @Test fun full_queue_drops_newest_and_reports_running_total() {
+        // Unstarted transport: the queue exists and nothing drains it, so overflow is exact.
+        val observed = java.util.Collections.synchronizedList(mutableListOf<TransportState>())
+        val t = StreamTransport(
+            scope = CoroutineScope(Job() + Dispatchers.Default),
+            connect = { },
+            send = { },
+            onState = { s -> observed.add(s) },
+            capacity = 2,
+        )
+        repeat(5) { t.enqueue(ByteArray(16)) }
+        assertThat(t.droppedFrames).isEqualTo(3L)
+        val reported = synchronized(observed) { observed.filterIsInstance<TransportState.Backpressure>() }
+        // Each drop is surfaced once, carrying the RUNNING total (3rd, 4th, 5th frame).
+        assertThat(reported.map { it.drops }).containsExactly(1L, 2L, 3L).inOrder()
+        t.stop()
+    }
+
     @Test fun enqueue_after_stop_is_suppressed_not_backpressure() = runTransportTest { h ->
         h.transport.start()
         waitUntil(cond = { h.observedStates.any { it is TransportState.Backoff } })

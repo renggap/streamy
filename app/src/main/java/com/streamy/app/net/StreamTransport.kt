@@ -31,8 +31,10 @@ class StreamTransport(
      * reset `attempt` to 0 every time and looped forever at the 1 s rung.
      */
     private val stableSessionMs: Long = STABLE_SESSION_MS,
+    /** Queue depth in encoded frames. Injected so tests can exercise backpressure with a tiny queue. */
+    private val capacity: Int = CAPACITY,
 ) {
-    private val queue = Channel<ByteArray>(CAPACITY)
+    private val queue = Channel<ByteArray>(capacity)
 
     // Atomic: [enqueue] is called from the audio capture thread AND from
     // AudioPipeline.stop()'s flush path (service scope) after capture exits.
@@ -74,7 +76,7 @@ class StreamTransport(
         if (result.isFailure) onState(TransportState.Backpressure(drops.incrementAndGet()))
     }
 
-    /** Drop pre-reconnect backlog so live speech resumes live, not ~1.5s stale. */
+    /** Drop pre-reconnect backlog so live speech resumes live, not ~5s stale. */
     private fun clearBacklog() {
         while (queue.tryReceive().isSuccess) { /* drop */ }
     }
@@ -142,7 +144,16 @@ class StreamTransport(
     }
 
     companion object {
-        const val CAPACITY = 64
+        /**
+         * Queue depth in encoded MP3 frames (1152 samples each): 5.2 s at 44.1 kHz, 4.8 s at
+         * 48 kHz. 64 was ~1.5 s, so a 2 s mobile-data stall filled it and dropped live audio.
+         * ~5 s rides out typical radio handoffs without turning a stall into a long catch-up burst
+         * at the server (the DJ hears the stall as silence either way, but the server's own buffer
+         * has to absorb the burst once the link returns). Depth is in frames, i.e. in bytes at a
+         * fixed bitrate, so 22.05 kHz simply holds 10 s of them. Drop-newest and clearBacklog()
+         * on reconnect are unchanged.
+         */
+        const val CAPACITY = 200
         const val STABLE_SESSION_MS = 10_000L
         fun shouldGiveUp(attempt: Int) = attempt >= 10
 
