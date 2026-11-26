@@ -4,7 +4,7 @@ Android app (Kotlin/Compose) that streams mic audio to SHOUTcast v2 (DNAS2), SHO
 
 - Repo: `renggap/streamy` (public), branch `master`.
 - `applicationId` `dev.pages.streamy`; Kotlin package and namespace `com.streamy.app`.
-- Current: `versionName` 1.14, `versionCode` 15, Room schema v5.
+- Current: `versionName` 1.15, `versionCode` 16, Room schema v5.
 
 ## Commands
 
@@ -20,7 +20,7 @@ Android app (Kotlin/Compose) that streams mic audio to SHOUTcast v2 (DNAS2), SHO
 
 `testDebugUnitTest` being `UP-TO-DATE` is a cached result, not evidence. Re-run with `--rerun-tasks` before quoting a test count. Count real results from `app/build/test-results/testDebugUnitTest/*.xml`.
 
-Toolchain: NDK `27.0.12077973`, CMake `3.22.1`, JDK 17, AGP 8.9.3, Kotlin 2.0.21, compile/target SDK 36, minSdk 24. `NDK_VERSION`/`CMAKE_VERSION` in `.github/workflows/android.yml` must match `app/build.gradle.kts`.
+Toolchain: NDK `27.0.12077973`, CMake `3.22.1`, JDK 17, AGP 8.9.3, Kotlin 2.0.21, compile/target SDK 36, minSdk 24. `NDK_VERSION`/`CMAKE_VERSION` in `.github/workflows/android.yml` must match `app/build.gradle.kts`. Lint must run on JDK 17 too: on JDK 21 `:app:lintDebug` crashes inside AndroidX's `BaseWrongStartDestinationTypeDetector` (`NoClassDefFoundError`, "a bug in lint") on this tree that passes on CI. Use `./gradlew -Dorg.gradle.java.home=<jdk17> :app:lintDebug` when 17 is not the default.
 
 ## Secrets and test gating
 

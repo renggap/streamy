@@ -2,11 +2,11 @@
 
 Android app that broadcasts **live speech** from the microphone to a **SHOUTcast v2 (DNAS2)**, **SHOUTcast v1 / sc_trans DJ**, or **Icecast / Liquidsoap** server, running reliably in the **background**, with a broadcast-console UI.
 
-[![status](https://img.shields.io/badge/status-v1.14-FF3B30)]() [![platform](https://img.shields.io/badge/platform-Android-3DDC84)]() [![minSdk](https://img.shields.io/badge/minSdk-24-00B0FF)]() [![targetSdk](https://img.shields.io/badge/targetSdk-36-34A853)]()
+[![status](https://img.shields.io/badge/status-v1.15-FF3B30)]() [![platform](https://img.shields.io/badge/platform-Android-3DDC84)]() [![minSdk](https://img.shields.io/badge/minSdk-24-00B0FF)]() [![targetSdk](https://img.shields.io/badge/targetSdk-36-34A853)]()
 
 Website: <https://streamy-app.pages.dev/> (Indonesian) · Privacy policy: <https://streamy-app.pages.dev/privacy/>
 
-## Features (v1.14)
+## Features (v1.15)
 
 - **Live speech to a real radio server.** Three source protocols, live-verified against real servers:
   - **SOURCE mode** — SHOUTcast v2 (DNAS2) over **Ultravox 2.1** (verified against DNAS2 2.6.1).
@@ -18,13 +18,14 @@ Website: <https://streamy-app.pages.dev/> (Indonesian) · Privacy policy: <https
 - **Auto-reconnect** with exponential backoff (1 → 2 → 5 → 10 → 20 s cap, ±20 % jitter, 10 attempts). Auth/handshake rejections on the first connect fail fast instead of retrying; the counter resets once a session has been stable for 10 s. A Stop button is available during Connecting/Reconnecting to abort immediately.
 - **Now-playing titles, no admin password.** Ultravox in-stream `0x902` metadata (SOURCE), `admin.cgi` on the DJ port (v1), or ICY inline metadata + `/admin/metadata` (Icecast). Titles are replayed after every reconnect, and the toast reports the server's real answer.
 - **Real oscilloscope + VU meter** — the actual mic PCM waveform (pre-encoder, RMS in dBFS, decimated at ~30 fps).
-- **Mic input and gain** — pick a built-in / USB / wired / Bluetooth input, with a live mic volume slider. Capture uses `VOICE_COMMUNICATION` for the platform's echo cancelling and gain control.
+- **Mic input and gain** — pick a built-in / USB / wired / Bluetooth input, with a live mic volume slider. Capture source is selectable: clean speech (`VOICE_RECOGNITION`, the default), standard microphone, unprocessed (where the device has it), or voice call (`VOICE_COMMUNICATION`). The input Android actually routed to is shown on air.
+- **Speech processing** — Settings → Microphone input → Processing: *Speech* (recommended) runs an 80 Hz high-pass, a 3:1 compressor (−20 dBFS threshold) and a peak limiter at −1.5 dBFS before the encoder; *Off* leaves the limiter only. The VU meter lights **CLIP** when the capture clips.
 - **Multiple server profiles** (Room) — host, port, stream id / mount, passwords, DJ user and port, per-profile audio settings.
 - **Light / dark theme** — Settings → Display → Theme: Light (default), Dark, or Follow system. Optional keep-screen-on while on air.
-- **Bahasa Indonesia + English UI** — Indonesian (`values-in`) is fully translated, 182/182 strings. The foreground notifications are still English-only.
+- **Bahasa Indonesia + English UI** — Indonesian (`values-in`) is fully translated, 195/195 translatable strings. The foreground notifications are still English-only.
 - **In-app updates from GitHub Releases** — GitHub builds check `update.json` on startup. **Not** in the Google Play build (see below).
 - **Plain-language errors** — auth, stream-in-use, mount-not-found, refused, timeout… each with the raw server text underneath for the station admin.
-- **Robust pipeline** — bounded drop-newest queue (64 frames), single idempotent teardown path per service, setup/shutdown race guards, leak-free sockets/locks. Dropped frames are shown on air.
+- **Robust pipeline** — bounded drop-newest queue (200 frames, about 5 s of audio), single idempotent teardown path per service, setup/shutdown race guards, leak-free sockets/locks. Dropped frames are shown on air.
 
 ## Architecture
 
@@ -155,19 +156,20 @@ Credentials go in your shell environment or `local.properties`, never in source 
 ```
 app/src/main/java/com/streamy/app/
   audio/    AudioCapture, AudioPipeline, Encoder, EncoderFactory, Mp3Encoder (JNI), AacEncoder,
-            StreamSink (+ Mp3DirectSink / Mp3TranscodeSink), LevelTap/LevelFeed
+            StreamSink (+ Mp3DirectSink / Mp3TranscodeSink), LevelTap/LevelFeed,
+            Dynamics (Limiter, HighPass, Compressor, VoiceChain, AudioCaptureSource)
   net/      UvoxClient + UvoxXtea (Ultravox 2.1), ShoutcastV1Client (v1 DJ login),
             IcecastSourceClient (ICE/1.0), FallbackSourceClient (DJ port chain),
             SourceClient, StreamTransport, PlainHttp (raw-socket title GETs),
             UpdateChecker (GitHub Releases updater), WireSafety, ProtocolException
-  service/  StreamService, RecordService, ServiceController, StreamState/RecordState
+  service/  StreamService, RecordService, ServiceController (+ MicSettings), StreamState/RecordState
   data/     Room db/ (AppDatabase, ProfileEntity/Dao, DatabaseHolder), Models
             (AudioConfig, AudioConfigRules, BroadcastMode, DjProtocol, ThemeMode), ProfileRepository
   storage/  RecordingStorage (MediaStore: Recordings/Streamy on API 31+, Music/Streamy on 29–30,
             app-private on 24–28 — no storage permission needed)
   ui/       StreamyNavigation, HomeScreen, ServerProfilesScreen, EditProfileScreen, SettingsScreen,
             BitrateChooser, VuMeter, Theme, JokoUI, StreamyViewModel, UiText, ErrorText
-app/src/main/cpp/        libmp3lame 4.0 (vendored, encoder-only, LGPL) + lame_jni.cpp + CMakeLists.txt
+app/src/main/cpp/        libmp3lame 4.1beta1 (vendored, encoder-only, LGPL) + lame_jni.cpp + CMakeLists.txt
 app/src/main/res/        values/ (English default) + values-in/ (Indonesian), xml/ configs, lame_notice.txt
 app/src/debug/           manifest overlay: usesCleartextTraffic for LAN dev servers
 app/src/play/            manifest overlay: strips REQUEST_INSTALL_PACKAGES

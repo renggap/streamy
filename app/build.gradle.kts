@@ -18,8 +18,8 @@ android {
         applicationId = "dev.pages.streamy"
         minSdk = 24
         targetSdk = 36
-        versionCode = 15
-        versionName = "1.14"
+        versionCode = 16
+        versionName = "1.15"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         // In-app self-updater (GitHub Releases). Disabled in the `play` build type: Play's
