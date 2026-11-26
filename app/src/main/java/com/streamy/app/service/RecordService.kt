@@ -18,11 +18,13 @@ import androidx.core.app.NotificationCompat
 import com.streamy.app.MainActivity
 import com.streamy.app.R
 import com.streamy.app.audio.AudioCapture
+import com.streamy.app.audio.AudioCaptureSource
 import com.streamy.app.audio.AudioPipeline
 import com.streamy.app.audio.Encoder
 import com.streamy.app.audio.EncoderFactory
 import com.streamy.app.audio.Mp3TranscodeSink
 import com.streamy.app.audio.Mp3DirectSink
+import com.streamy.app.audio.ProcessingPreset
 import com.streamy.app.audio.StreamSink
 import com.streamy.app.data.AudioConfig
 import com.streamy.app.data.AudioConfigRules
@@ -66,6 +68,9 @@ class RecordService : Service() {
     private val db by lazy { DatabaseHolder.get(this) }
 
     @Volatile private var pipeline: AudioPipeline? = null
+    /** Mic gain held at service scope so it survives AudioCapture recreation and is not lost
+     *  when the UI pushes it on bind, before there is a pipeline to receive it. */
+    @Volatile private var micGain: Float = 1.0f
     private var encoder: Encoder? = null
     private var wakeLock: PowerManager.WakeLock? = null
     @Volatile private var shuttingDown = false
@@ -99,7 +104,12 @@ class RecordService : Service() {
                     synchronized(this) { shuttingDown = false }   // fresh start: let fail() tear down
                     fail("profile_missing")
                 } else {
-                    startWithProfile(id, intent.getStringExtra(EXTRA_DEVICE_NAME))
+                    startWithProfile(
+                        id,
+                        intent.getStringExtra(EXTRA_DEVICE_NAME),
+                        AudioCaptureSource.parse(intent.getStringExtra(EXTRA_SOURCE)),
+                        ProcessingPreset.parse(intent.getStringExtra(EXTRA_PRESET)),
+                    )
                 }
             }
             ACTION_STOP -> acknowledgeStop()
@@ -107,7 +117,12 @@ class RecordService : Service() {
         return START_NOT_STICKY
     }
 
-    private fun startWithProfile(profileId: Long, deviceName: String?) {
+    private fun startWithProfile(
+        profileId: Long,
+        deviceName: String?,
+        captureSource: AudioCaptureSource,
+        preset: ProcessingPreset,
+    ) {
         synchronized(this) { shuttingDown = false }
         scope.launch {
             try {
@@ -155,7 +170,10 @@ class RecordService : Service() {
                         capture = AudioCapture(
                             sampleRateHz = cfg.sampleRateHz,
                             mono = cfg.mono,
+                            initialGain = micGain,
                             preferredDevice = preferredDevice,
+                            source = AudioCaptureSource.resolveFor(this@RecordService, captureSource),
+                            preset = preset,
                         ),
                         encoder = enc,
                         transport = null,
@@ -189,6 +207,7 @@ class RecordService : Service() {
     }
 
     fun setMicGain(g: Float) {
+        micGain = g
         pipeline?.setGain(g)
     }
 
@@ -305,6 +324,8 @@ class RecordService : Service() {
         const val ACTION_STOP = "com.streamy.app.action.RECORD_STOP"
         const val EXTRA_PROFILE_ID = "com.streamy.app.extra.PROFILE_ID"
         const val EXTRA_DEVICE_NAME = "com.streamy.app.extra.DEVICE_NAME"
+        const val EXTRA_SOURCE = "com.streamy.app.extra.SOURCE"
+        const val EXTRA_PRESET = "com.streamy.app.extra.PRESET"
         const val NOTIF_ID = 0x5bee8
     }
 }

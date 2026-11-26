@@ -4,6 +4,25 @@ import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import androidx.core.content.ContextCompat
+import com.streamy.app.audio.AudioCaptureSource
+import com.streamy.app.audio.ProcessingPreset
+
+/**
+ * How to open the mic for one session. Built by the UI from its prefs and passed via Intent
+ * extras — NOT SharedPreferences — so an immediate start after a change can't lose to an
+ * in-flight apply(). Defines the AudioRecord, so it only applies at start.
+ */
+data class MicSettings(
+    /** User-selected input device productName (null = system default). */
+    val deviceName: String?,
+    val source: AudioCaptureSource,
+    val preset: ProcessingPreset,
+) {
+    companion object {
+        /** System default input, clean speech source, speech preset: what the services fall back to. */
+        val DEFAULT = MicSettings(null, AudioCaptureSource.VOICE_RECOGNITION, ProcessingPreset.SPEECH)
+    }
+}
 
 /**
  * Static entry points for the UI layer. Keeps the [Intent] extras + action keys in
@@ -13,19 +32,25 @@ object ServiceController {
 
     /**
      * Component-explicit [Intent] + [ContextCompat.startForegroundService].
-     * [deviceName] is the user-selected input device's productName (or null for default);
-     * passed via Intent — NOT SharedPreferences — so an immediate start after selection can't
-     * lose to an in-flight apply().
+     * [mic] (input device, capture source, processing preset) is passed via Intent — NOT
+     * SharedPreferences — so an immediate start after a change can't lose to an in-flight apply().
      */
     /** [title], when set, is the now-playing title the stream announces as soon as it connects. */
-    fun start(context: Context, profileId: Long, deviceName: String? = null, title: String? = null) {
+    fun start(context: Context, profileId: Long, mic: MicSettings = MicSettings.DEFAULT, title: String? = null) {
         val intent = Intent(context, StreamService::class.java).apply {
             action = StreamService.ACTION_START
             putExtra(StreamService.EXTRA_PROFILE_ID, profileId)
-            deviceName?.let { putExtra(StreamService.EXTRA_DEVICE_NAME, it) }
+            putMicExtras(mic, StreamService.EXTRA_DEVICE_NAME, StreamService.EXTRA_SOURCE, StreamService.EXTRA_PRESET)
             title?.let { putExtra(StreamService.EXTRA_TITLE, it) }
         }
         ContextCompat.startForegroundService(context, intent)
+    }
+
+    /** The two services declare their own extra names (equal values, kept independent); pass them in. */
+    private fun Intent.putMicExtras(mic: MicSettings, device: String, source: String, preset: String) {
+        mic.deviceName?.let { putExtra(device, it) }
+        putExtra(source, mic.source.name)
+        putExtra(preset, mic.preset.name)
     }
 
     fun stop(context: Context) {
@@ -56,11 +81,11 @@ object ServiceController {
     }
 
     /** Start the standalone recorder (independent of streaming). Foreground-service safe. */
-    fun startRecording(context: Context, profileId: Long, deviceName: String? = null) {
+    fun startRecording(context: Context, profileId: Long, mic: MicSettings) {
         val intent = Intent(context, RecordService::class.java).apply {
             action = RecordService.ACTION_START
             putExtra(RecordService.EXTRA_PROFILE_ID, profileId)
-            deviceName?.let { putExtra(RecordService.EXTRA_DEVICE_NAME, it) }
+            putMicExtras(mic, RecordService.EXTRA_DEVICE_NAME, RecordService.EXTRA_SOURCE, RecordService.EXTRA_PRESET)
         }
         ContextCompat.startForegroundService(context, intent)
     }

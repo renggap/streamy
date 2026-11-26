@@ -64,7 +64,8 @@ fun SettingsScreen(
     val context = LocalContext.current
     val profiles by vm.profiles.collectAsStateWithLifecycle()
     val inputDevices by vm.inputDevices.collectAsStateWithLifecycle()
-    val selectedDevice = vm.selectedDeviceName.collectAsStateWithLifecycle().value  // plain val (smart-castable)
+    val mic by vm.micSettings.collectAsStateWithLifecycle()
+    val selectedDevice = mic.deviceName   // plain val (smart-castable)
     val keepScreenOn by vm.keepScreenOn.collectAsStateWithLifecycle()
     val themeMode by vm.themeMode.collectAsStateWithLifecycle()
     val systemDefault = stringResource(R.string.settings_system_default)

@@ -19,6 +19,7 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.streamy.app.MainActivity
 import com.streamy.app.audio.AudioCapture
+import com.streamy.app.audio.AudioCaptureSource
 import com.streamy.app.audio.AudioPipeline
 import com.streamy.app.audio.Encoder
 import com.streamy.app.audio.EncoderFactory
@@ -26,6 +27,7 @@ import com.streamy.app.audio.LevelFeed
 import com.streamy.app.audio.LevelSnapshot
 import com.streamy.app.audio.Mp3DirectSink
 import com.streamy.app.audio.Mp3TranscodeSink
+import com.streamy.app.audio.ProcessingPreset
 import com.streamy.app.audio.StreamSink
 import com.streamy.app.data.AudioConfig
 import com.streamy.app.data.AudioConfigRules
@@ -67,8 +69,9 @@ import java.util.Locale
  *
  * Live mic settings: [micGain] is held here (not on AudioCapture, which is recreated each
  * start) so it survives across stop→start and seeds the next [AudioCapture]. The selected
- * input device NAME arrives via the START intent (never SharedPreferences — apply() can lose
- * a race with an immediate start) and is resolved to a live [AudioDeviceInfo] per session.
+ * input device NAME, capture SOURCE and processing PRESET arrive via the START intent (never
+ * SharedPreferences — apply() can lose a race with an immediate start) and are applied per
+ * session. [routedInput] reports the input the system actually opened, for Settings.
  *
  * ponytail: skip DI / media-session / separate :stream process — single service, one scope,
  *  add Hilt when config sprawl justifies it (Task 14).
@@ -83,6 +86,10 @@ class StreamService : Service() {
     // exposed here as levels (pull side, UI). Single instance — not two.
     private val levelFeed = LevelFeed()
     val levels: StateFlow<LevelSnapshot?> = levelFeed.flow
+
+    /** Product name of the input AudioRecord actually opened (null = until the mic is up). */
+    private val _routedInput = MutableStateFlow<String?>(null)
+    val routedInput: StateFlow<String?> = _routedInput.asStateFlow()
 
     // Local MP3 recording state. recordingPath = last/active file; isRecording = armed.
     private val _recordingPath = MutableStateFlow<String?>(null)
@@ -159,6 +166,8 @@ class StreamService : Service() {
                         id,
                         intent.getStringExtra(EXTRA_DEVICE_NAME),
                         intent.getStringExtra(EXTRA_TITLE),
+                        AudioCaptureSource.parse(intent.getStringExtra(EXTRA_SOURCE)),
+                        ProcessingPreset.parse(intent.getStringExtra(EXTRA_PRESET)),
                     )
                 }
             }
@@ -181,7 +190,13 @@ class StreamService : Service() {
         return START_NOT_STICKY
     }
 
-    private fun startWithProfile(profileId: Long, deviceName: String?, initialTitle: String?) {
+    private fun startWithProfile(
+        profileId: Long,
+        deviceName: String?,
+        initialTitle: String?,
+        captureSource: AudioCaptureSource,
+        preset: ProcessingPreset,
+    ) {
         // Fresh start: clear any prior shutdown so a subsequent teardown actually runs
         // (matters when the bound service instance is reused across Stop -> Start).
         synchronized(this) { shuttingDown = false }
@@ -310,13 +325,16 @@ class StreamService : Service() {
                         },
                     )
                     transport = t
+                    val cap = AudioCapture(
+                        sampleRateHz = cfg.sampleRateHz,
+                        mono = cfg.mono,
+                        initialGain = micGain,
+                        preferredDevice = preferredDevice,
+                        source = AudioCaptureSource.resolveFor(this@StreamService, captureSource),
+                        preset = preset,
+                    )
                     val p = AudioPipeline(
-                        capture = AudioCapture(
-                            sampleRateHz = cfg.sampleRateHz,
-                            mono = cfg.mono,
-                            initialGain = micGain,
-                            preferredDevice = preferredDevice,
-                        ),
+                        capture = cap,
                         encoder = enc,
                         transport = t,
                         onMicBusy = { fail("mic_busy") },
@@ -334,6 +352,7 @@ class StreamService : Service() {
                     acquireLocks()
                     t.start()
                     p.start()
+                    _routedInput.value = cap.routedDeviceName
                 }
             } catch (e: Throwable) {
                 Log.e(TAG, "start failed", e)
@@ -516,6 +535,7 @@ class StreamService : Service() {
         _isRecording.value = false
         closeOrphans()
         levelFeed.reset()
+        _routedInput.value = null
         releaseLocks()
         _state.value = resolveTeardownState(_state.value, preserveTerminal)
         try {
@@ -623,6 +643,8 @@ class StreamService : Service() {
         const val EXTRA_PROFILE_ID = "com.streamy.app.extra.PROFILE_ID"
         const val EXTRA_TITLE = "com.streamy.app.extra.TITLE"
         const val EXTRA_DEVICE_NAME = "com.streamy.app.extra.DEVICE_NAME"
+        const val EXTRA_SOURCE = "com.streamy.app.extra.SOURCE"
+        const val EXTRA_PRESET = "com.streamy.app.extra.PRESET"
         const val NOTIF_ID = 0x5bee7
 
         /** Minimum interval between Backpressure-driven Live emissions (≈4 Hz). */

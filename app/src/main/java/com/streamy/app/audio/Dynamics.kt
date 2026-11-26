@@ -1,5 +1,7 @@
 package com.streamy.app.audio
 
+import android.content.Context
+import android.media.AudioManager
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -29,6 +31,13 @@ enum class AudioCaptureSource {
          *  `AudioManager.PROPERTY_SUPPORT_AUDIO_SOURCE_UNPROCESSED`; otherwise it degrades to [MIC]. */
         fun resolve(s: AudioCaptureSource, unprocessedSupported: Boolean): AudioCaptureSource =
             if (s == UNPROCESSED && !unprocessedSupported) MIC else s
+
+        /** [resolve] against the device. Both services go through here so neither can hand an
+         *  unsupported source to AudioRecord, which would silently open some other source. */
+        fun resolveFor(context: Context, s: AudioCaptureSource): AudioCaptureSource {
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            return resolve(s, am.getProperty(AudioManager.PROPERTY_SUPPORT_AUDIO_SOURCE_UNPROCESSED) == "true")
+        }
     }
 }
 

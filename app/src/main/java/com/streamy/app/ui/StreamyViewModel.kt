@@ -10,7 +10,9 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.streamy.app.BuildConfig
 import com.streamy.app.R
+import com.streamy.app.audio.AudioCaptureSource
 import com.streamy.app.audio.LevelSnapshot
+import com.streamy.app.audio.ProcessingPreset
 import com.streamy.app.data.AudioConfig
 import com.streamy.app.data.AudioConfigRules
 import com.streamy.app.data.Codec
@@ -21,6 +23,7 @@ import com.streamy.app.data.db.ProfileEntity
 import com.streamy.app.data.ProfileRepository
 import com.streamy.app.data.ThemeMode
 import com.streamy.app.net.UpdateChecker
+import com.streamy.app.service.MicSettings
 import com.streamy.app.service.RecordState
 import com.streamy.app.service.ServiceController
 import com.streamy.app.service.StreamState
@@ -43,10 +46,11 @@ import kotlinx.coroutines.launch
  * the same profile row via Room at start time, so chooser changes take effect on the next
  * start (the [needsRestartToApply] flow surfaces that when Live).
  *
- * Mic settings (software gain + selected input device NAME) live in SharedPreferences
- * (`streamy_mic`), NOT on the profile — they apply to every stream. Gain is pushed live to
- * the bound service via [ServiceController]/binder; the device name rides the START intent
- * (an apply() on the slider path can't race an intent).
+ * Mic settings (software gain + input device + capture source + processing preset) live in
+ * SharedPreferences (`streamy_mic`), NOT on the profile — they apply to every stream. Gain is
+ * pushed live to the bound service via binder; the rest rides the START intent as a
+ * [MicSettings] (an apply() on the slider path can't race an intent), because those define the
+ * AudioRecord and only apply at start.
  *
  * State discipline: VM owns source-of-truth; screens pull state in + emit events out.
  * The bound [StreamService.state] / levels / recording flags are pushed in from
@@ -158,18 +162,31 @@ class StreamyViewModel(app: Application) : AndroidViewModel(app) {
     }
     val micGain: StateFlow<Float> = _micGain.asStateFlow()
 
-    /** Selected input device productName (null = system default). Seeded from prefs. */
-    private val _selectedDeviceName = MutableStateFlow<String?>(null).also {
-        it.value = prefs.getString(KEY_DEVICE, null)?.takeIf { s -> s.isNotBlank() }
-    }
-    val selectedDeviceName: StateFlow<String?> = _selectedDeviceName.asStateFlow()
+    /** How to open the mic. Seeded from prefs so it survives process death; the setters below
+     *  are the only writers. Rides the START intent as a whole. */
+    private val _micSettings = MutableStateFlow(
+        MicSettings(
+            deviceName = prefs.getString(KEY_DEVICE, null)?.takeIf { s -> s.isNotBlank() },
+            source = AudioCaptureSource.parse(prefs.getString(KEY_SOURCE, null)),
+            preset = ProcessingPreset.parse(prefs.getString(KEY_PRESET, null)),
+        )
+    )
+    val micSettings: StateFlow<MicSettings> = _micSettings.asStateFlow()
 
-    /** Input device captured at start, to detect mid-stream mic swaps ([needsRestartToApply]). */
-    private val _startDeviceName = MutableStateFlow<String?>(null)
+    /** Whether this device honours [AudioCaptureSource.UNPROCESSED]; when false Settings shows it disabled. */
+    val unprocessedSupported: Boolean = AudioCaptureSource.resolveFor(app, AudioCaptureSource.UNPROCESSED) == AudioCaptureSource.UNPROCESSED
 
-    /** Enumerated input devices, refreshed off-main by [refreshInputDevices]. */
+    /** Mic settings captured at start, to detect changes made while Live ([needsRestartToApply]). */
+    private val _startMic = MutableStateFlow<MicSettings?>(null)
+
+    /** Input devices, refreshed off-main by [refreshInputDevices]. */
     private val _inputDevices = MutableStateFlow<List<MicDevice>>(emptyList())
     val inputDevices: StateFlow<List<MicDevice>> = _inputDevices.asStateFlow()
+
+    /** Input the live stream's AudioRecord actually opened (pushed in by MainActivity; null when idle). */
+    private val _routedInput = MutableStateFlow<String?>(null)
+    val routedInput: StateFlow<String?> = _routedInput.asStateFlow()
+    fun onRoutedInput(name: String?) { _routedInput.value = name }
 
     // ---- Audio settings: derived from the selected profile ----
     //
@@ -208,14 +225,14 @@ class StreamyViewModel(app: Application) : AndroidViewModel(app) {
      * this hint is enough; user stops + starts to apply.
      */
     val needsRestartToApply: StateFlow<Boolean> = combine(
-        streamState, profiles, _startSnapshot, selectedDeviceName, _startDeviceName,
-    ) { state, list, snapshot, dev, startDev ->
+        streamState, profiles, _startSnapshot, _micSettings, _startMic,
+    ) { state, list, snapshot, mic, startMic ->
         // Compare against the on-air profile's CURRENT row (not the selection): while Live the
         // profile can still be edited (server fields included — the handshake already used the
         // old ones), and any persisted change only applies on the next start.
         val current = snapshot?.let { s -> list.firstOrNull { it.id == s.id } }
         state is StreamState.Live && snapshot != null && current != null &&
-            (current != snapshot || dev != startDev)
+            (current != snapshot || mic != startMic)
     }.distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
@@ -395,9 +412,20 @@ class StreamyViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { prefs.edit().putFloat(KEY_GAIN, g).apply() }
     }
 
-    fun setInputDevice(name: String?) {
-        _selectedDeviceName.value = name?.takeIf { it.isNotBlank() }
-        viewModelScope.launch { prefs.edit().putString(KEY_DEVICE, _selectedDeviceName.value).apply() }
+    fun setInputDevice(name: String?) = updateMic { it.copy(deviceName = name?.takeIf { n -> n.isNotBlank() }) }
+    fun setCaptureSource(source: AudioCaptureSource) = updateMic { it.copy(source = source) }
+    fun setProcessingPreset(preset: ProcessingPreset) = updateMic { it.copy(preset = preset) }
+
+    private fun updateMic(edit: (MicSettings) -> MicSettings) {
+        val next = edit(_micSettings.value)
+        _micSettings.value = next
+        viewModelScope.launch {
+            prefs.edit()
+                .putString(KEY_DEVICE, next.deviceName)
+                .putString(KEY_SOURCE, next.source.name)
+                .putString(KEY_PRESET, next.preset.name)
+                .apply()
+        }
     }
 
     /** Enumerate input mics off-main. Idempotent; safe to call on Settings open / resume. */
@@ -563,10 +591,10 @@ class StreamyViewModel(app: Application) : AndroidViewModel(app) {
             ?: selectedProfile.value?.takeIf { it.id == profileId }
         _streamProfileId.value = profileId
         uiPrefs.edit().putLong(KEY_STREAM_PROFILE, profileId).apply()
-        _startDeviceName.value = _selectedDeviceName.value
+        _startMic.value = _micSettings.value
         streamStartGuardUntil = SystemClock.elapsedRealtime() + START_GUARD_MS
         ServiceController.start(
-            getApplication(), profileId, _selectedDeviceName.value,
+            getApplication(), profileId, _micSettings.value,
             title = _nowPlaying.value.takeIf { it.isNotBlank() },
         )
     }
@@ -616,9 +644,9 @@ class StreamyViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun launchRecorder(profileId: Long) {
-        _startDeviceName.value = _selectedDeviceName.value
+        _startMic.value = _micSettings.value
         recorderStartGuardUntil = SystemClock.elapsedRealtime() + START_GUARD_MS
-        ServiceController.startRecording(getApplication(), profileId, _selectedDeviceName.value)
+        ServiceController.startRecording(getApplication(), profileId, _micSettings.value)
     }
 
     /** ServiceConnection pushes the bound RecordService state in here. */
@@ -746,6 +774,8 @@ class StreamyViewModel(app: Application) : AndroidViewModel(app) {
     companion object {
         private const val KEY_GAIN = "gain"
         private const val KEY_DEVICE = "input_device_name"
+        private const val KEY_SOURCE = "capture_source"
+        private const val KEY_PRESET = "processing_preset"
         private const val KEY_SELECTED_PROFILE = "selected_profile_id"
         private const val KEY_STREAM_PROFILE = "stream_profile_id"
         private const val KEY_KEEP_SCREEN_ON = "keep_screen_on_live"
