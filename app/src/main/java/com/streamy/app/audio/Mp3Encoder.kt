@@ -1,7 +1,8 @@
 package com.streamy.app.audio
 
 /**
- * MP3 encoder backed by LAME 3.100 (NDK/JNI). LGPL-2.0+ — see [lame_notice.txt] (res/raw).
+ * MP3 encoder backed by the vendored libmp3lame (NDK/JNI; version in cpp/lame/libmp3lame/config.h,
+ * PACKAGE_VERSION). LGPL-2.0+ — see [lame_notice.txt] (res/raw).
  *
  * Channel-aware: mono and interleaved-stereo take distinct JNI paths in lame_jni.cpp to avoid
  * the duplicated-channel bug of feeding the same buffer to lame_encode_buffer for stereo.
