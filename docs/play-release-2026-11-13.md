@@ -43,6 +43,11 @@ requesting a reset from Google (slow).
 
 Language: Indonesian (id) default, English translation included.
 
+- **App name** is a Console field, not something the AAB carries. If it is left empty, Play shows the
+  `applicationId` (`dev.pages.streamy`) as the store title. Set it to `Streamy` under
+  Store listing → App name (max 30). The launcher label stays `Streamy App` (`app_name`);
+  the two may differ.
+
 - **App name**, **short description**, **full description** (id + en, all length-verified):
   `docs/play-listing-copy.md` — paste directly into Play Console.
 
