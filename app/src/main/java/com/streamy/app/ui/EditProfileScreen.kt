@@ -130,7 +130,7 @@ fun EditProfileScreen(
                 isAzuracast = p.djProtocol.trim().equals("ICECAST", ignoreCase = true)
                 codec = runCatching { Codec.valueOf(p.codec.trim().uppercase()) }
                     .getOrDefault(Codec.MP3)
-                bitrate = p.bitrateKbps
+                bitrate = AudioConfigRules.fitBitrate(codec, p.bitrateKbps)
                 sampleRate = p.sampleRateHz
                 mono = p.mono
             }

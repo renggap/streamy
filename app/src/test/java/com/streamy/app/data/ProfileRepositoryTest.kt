@@ -58,6 +58,21 @@ class ProfileRepositoryTest {
         }
     }
 
+    @Test fun toAudioConfig_migrates_retired_mp3_192_to_128() {
+        // 1.14 and earlier offered 192 kbps for MP3; 1.15 stops at 128 (LAME 4.1beta1 quality).
+        // A profile saved at 192 must still start, at the nearest offered bitrate.
+        val cfg = ProfileRepository.toAudioConfig(profile(codec = "MP3", bitrateKbps = 192, mono = false))
+        assertThat(cfg.bitrateKbps).isEqualTo(128)
+        assertThat(cfg.mono).isFalse()
+    }
+
+    @Test fun toAudioConfig_still_rejects_192_for_aac() {
+        // 192 was never an AAC bitrate, so it is not "retired" for AAC and must not be migrated.
+        assertThrows<IllegalArgumentException> {
+            ProfileRepository.toAudioConfig(profile(codec = "AAC", bitrateKbps = 192, mono = false))
+        }
+    }
+
     @Test fun toAudioConfig_rejects_16k_stereo() {
         assertThrows<IllegalArgumentException> {
             ProfileRepository.toAudioConfig(profile(codec = "AAC", bitrateKbps = 16, mono = false))

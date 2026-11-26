@@ -24,15 +24,17 @@ class ProfileRepository(private val dao: ProfileDao) {
     companion object {
         /**
          * Resolve a stored profile into a validated [AudioConfig]. Codec string is
-         * trimmed and matched case-insensitively. Throws [IllegalArgumentException]
-         * for unknown codecs or impossible bitrate/sample-rate/mono combos.
+         * trimmed and matched case-insensitively. A bitrate an older build offered is
+         * moved to the nearest one still offered ([AudioConfigRules.fitBitrate]). Throws
+         * [IllegalArgumentException] for unknown codecs, never-valid bitrates or
+         * impossible sample-rate/mono combos.
          */
         fun toAudioConfig(p: ProfileEntity): AudioConfig {
             val codec = Codec.valueOf(p.codec.trim().uppercase())
             return AudioConfigRules.validate(
                 AudioConfig(
                     codec = codec,
-                    bitrateKbps = p.bitrateKbps,
+                    bitrateKbps = AudioConfigRules.fitBitrate(codec, p.bitrateKbps),
                     sampleRateHz = p.sampleRateHz,
                     mono = p.mono,
                 )

@@ -198,8 +198,10 @@ class StreamyViewModel(app: Application) : AndroidViewModel(app) {
         .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), Codec.MP3)
 
+    // Shown bitrate goes through fitBitrate so a profile saved at a retired value (192) lights
+    // the pill the encoder will actually run at (128), the same value ProfileRepository resolves.
     val bitrate: StateFlow<Int> = selectedProfile
-        .map { it?.bitrateKbps ?: 128 }
+        .map { it?.let { p -> AudioConfigRules.fitBitrate(p.codecEnum(), p.bitrateKbps) } ?: 128 }
         .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 128)
 

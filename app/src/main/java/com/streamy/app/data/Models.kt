@@ -56,10 +56,24 @@ data class AudioConfig(
 /** Validates a chosen AudioConfig against codec rules. Throws on impossible combos. */
 object AudioConfigRules {
     val AAC_BITRATES = listOf(16, 24, 32, 48, 64, 96, 128)
-    val MP3_BITRATES = listOf(16, 24, 32, 48, 64, 96, 128, 192)
+    val MP3_BITRATES = listOf(16, 24, 32, 48, 64, 96, 128)
     val SAMPLE_RATES = listOf(16000, 22050, 44100, 48000)
     /** MP3 at 16/24 kbps needs MPEG-2 Layer III (sample rate ≤ 24 kHz); LAME bumps to 32 otherwise. */
     val MPEG2_SAMPLE_RATES = listOf(16000, 22050)
+
+    /** MP3 bitrates that an older build offered but the chooser no longer shows (LAME 4.1beta1 is
+     * 5-11 dB worse than 4.0 at 192 kbps; see docs/lame-4.1beta1-findings-2026-11-27.md). A stored
+     * profile at one of these is migrated to the nearest offered one instead of failing to start. */
+    val RETIRED_MP3_BITRATES = listOf(192)
+
+    /** Nearest offered bitrate for a retired one; anything else is returned unchanged so [validate]
+     * still rejects values that were never valid. */
+    fun fitBitrate(codec: Codec, bitrateKbps: Int): Int {
+        val ladder = if (codec == Codec.AAC) AAC_BITRATES else MP3_BITRATES
+        val retired = codec == Codec.MP3 && bitrateKbps in RETIRED_MP3_BITRATES
+        if (bitrateKbps in ladder || !retired) return bitrateKbps
+        return ladder.minBy { kotlin.math.abs(it - bitrateKbps) }
+    }
 
     /** At 16/24 kbps we want HE-AAC v1 (AAC+) and mono + low rate. */
     fun needsHeAac(codec: Codec, bitrateKbps: Int) =

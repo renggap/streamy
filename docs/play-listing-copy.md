@@ -31,7 +31,7 @@ FITUR UNGGULAN
 
 ● Ke server radio sungguhan — Protokol sumber SHOUTcast v2 (Ultravox 2.1) dan ICE/1.0 untuk Icecast. Teruji langsung terhadap DNAS 2.6.1.
 
-● Kualitas audio pilihan Anda — MP3 dari 16 kbps ramah suara hingga 192 kbps kelas studio. Atur bitrate, laju sampel, serta mono atau stereo untuk tiap profil.
+● Kualitas audio pilihan Anda — MP3 dari 16 kbps ramah suara hingga 128 kbps. Atur bitrate, laju sampel, serta mono atau stereo untuk tiap profil.
 
 ● Tetap siaran di latar belakang — Layanan latar depan menjaga mikrofon dan koneksi tetap hidup saat layar mati, dan menyambung ulang otomatis dengan jeda yang makin lama setelah gangguan jaringan.
 
@@ -65,7 +65,7 @@ HIGHLIGHTS
 
 ● Real radio servers — Native SHOUTcast v2 source protocol (Ultravox 2.1) and ICE/1.0 for Icecast. Live-tested against DNAS 2.6.1.
 
-● Audio quality your way — MP3 from voice-friendly 16 kbps up to studio-class 192 kbps. Pick bitrate, sample rate, and mono or stereo per profile.
+● Audio quality your way — MP3 from voice-friendly 16 kbps up to 128 kbps. Pick bitrate, sample rate, and mono or stereo per profile.
 
 ● Keeps broadcasting in the background — A foreground service keeps the mic and connection alive with the screen off, and auto-reconnects with growing backoff after network drops.
 
