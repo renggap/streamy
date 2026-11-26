@@ -61,9 +61,9 @@ object AudioConfigRules {
     /** MP3 at 16/24 kbps needs MPEG-2 Layer III (sample rate ≤ 24 kHz); LAME bumps to 32 otherwise. */
     val MPEG2_SAMPLE_RATES = listOf(16000, 22050)
 
-    /** MP3 bitrates that an older build offered but the chooser no longer shows (LAME 4.1beta1 is
-     * 5-11 dB worse than 4.0 at 192 kbps; see docs/lame-4.1beta1-findings-2026-11-27.md). A stored
-     * profile at one of these is migrated to the nearest offered one instead of failing to start. */
+    /** MP3 bitrates that an older build offered but the chooser no longer shows (192 was dropped in
+     * 1.15 as a product decision). A stored profile at one of these is migrated to the nearest offered
+     * one instead of failing to start. */
     val RETIRED_MP3_BITRATES = listOf(192)
 
     /** Nearest offered bitrate for a retired one; anything else is returned unchanged so [validate]

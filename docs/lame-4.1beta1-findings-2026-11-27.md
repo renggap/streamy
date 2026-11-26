@@ -1,6 +1,6 @@
 # LAME 4.1beta1 swap: build verification and quality findings (2026-11-27)
 
-Status: **shipped in 1.15** (owner's decision, 2026-11-27: the app is normally used below 128 kbps).
+Status: **tried in 1.15, reverted before release** (owner's decision, 2026-11-27). `master` ships LAME 4.0. Kept as the record of why, and of how to re-run the A/B.
 It builds and is wire-compatible. 4.1beta1 measures equal to 4.0 at 16-32 kbps at every sample rate, and
 worse above that: the gap opens once the bitrate is generous for the sample rate (from 48 kbps at
 16/22.05 kHz, from 96 kbps at 44.1/48 kHz). Audibility is not established. Safe range and numbers below.
@@ -96,13 +96,15 @@ Not 48-96 kbps on 16/22.05 kHz, and not 96 kbps and above at any rate, without a
 
 ## Decision
 
-Shipped in 1.15 on the owner's call that the app is normally used below 128 kbps. The condition holds
-for 16-32 kbps (equal to 4.0) and fails for 48-96 kbps at 16/22.05 kHz and 96 kbps and above at any rate.
-If those settings matter to a station, either use 32 kbps or below, or revert this swap (one commit,
-`git log -- app/src/main/cpp/lame`); nothing else in 1.15 depends on the LAME version.
+Shipped first on the owner's call that the app is normally used below 128 kbps, then reverted the
+same day on the owner's call: the safe range (16-32 kbps at any rate, 48 kbps at 44.1/48 kHz) was
+narrower than the app's own bitrate list, and 48-96 kbps at 16/22.05 kHz is a normal setting for a
+voice station. `master` is back on 4.0 (`git log -- app/src/main/cpp/lame`). The 128 kbps chooser cap
+from the same day stays; it is no longer justified by this measurement and is the owner's product
+decision, not an encoder limit.
 
 Re-evaluate when LAME leaves beta: the regression may be fixed upstream, and the harness here answers
-that in one command.
+that in one command. The swap itself is `git revert` of the revert; it applied cleanly both ways.
 
 Reproduce: `app/scripts/lame_ab/` (`enc.c`, `quality.py`, README). Build one `enc` per LAME tree, run
 `python3 quality.py encA encB 64 96 128 192`. The script refuses to print encoder numbers unless its

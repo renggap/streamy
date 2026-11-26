@@ -12,7 +12,7 @@ Website: <https://streamy-app.pages.dev/> (Indonesian) · Privacy policy: <https
   - **SOURCE mode** — SHOUTcast v2 (DNAS2) over **Ultravox 2.1** (verified against DNAS2 2.6.1).
   - **DJ mode, SHOUTcast** — try the v1 login on port + 1 (what Centova/sc_trans2 panels advertise), then Ultravox on the entered port and on port + 2. Sticky after the first success, so reconnects never switch protocol mid-show.
   - **DJ mode, Icecast-style** — `SOURCE <mount> ICE/1.0` + Basic auth, for Icecast / AzuraCast / Liquidsoap `input.harbor`.
-- **MP3 encoding** via `libmp3lame` 4.1beta1 (NDK/JNI) — bitrates **16 / 24 / 32 / 48 / 64 / 96 / 128 kbps** (192 was dropped in 1.15: with this encoder it measures worse than 128; a profile saved at 192 moves to 128), sample rates 16 / 22.05 / 44.1 / 48 kHz, mono/stereo. MP3 at 16/24 kbps is MPEG-2 and needs ≤ 24 kHz; impossible combos are clamped, never rejected. Encoder note: 4.1beta1 measures equal to 4.0 at 16-32 kbps and worse above ~2 bits per sample; see `docs/lame-4.1beta1-findings-2026-11-27.md` before choosing a high bitrate.
+- **MP3 encoding** via `libmp3lame` 4.0 (NDK/JNI) — bitrates **16 / 24 / 32 / 48 / 64 / 96 / 128 kbps** (192 was dropped in 1.15 as a product decision; a profile saved at 192 moves to 128), sample rates 16 / 22.05 / 44.1 / 48 kHz, mono/stereo. MP3 at 16/24 kbps is MPEG-2 and needs ≤ 24 kHz; impossible combos are clamped, never rejected.
 - **Background streaming** — foreground service (`microphone` type) holding a `PARTIAL_WAKE_LOCK` + high-perf `WifiLock`; survives screen-off and backgrounding. Notifications carry a Stop action.
 - **Standalone MP3 recorder** — `RecordService` records mic → local MP3 without broadcasting, and can run at the same time as a live stream. While live you can also record the stream you are sending (direct MP3 pass-through, zero re-encode).
 - **Auto-reconnect** with exponential backoff (1 → 2 → 5 → 10 → 20 s cap, ±20 % jitter, 10 attempts). Auth/handshake rejections on the first connect fail fast instead of retrying; the counter resets once a session has been stable for 10 s. A Stop button is available during Connecting/Reconnecting to abort immediately.
@@ -169,7 +169,7 @@ app/src/main/java/com/streamy/app/
             app-private on 24–28 — no storage permission needed)
   ui/       StreamyNavigation, HomeScreen, ServerProfilesScreen, EditProfileScreen, SettingsScreen,
             BitrateChooser, VuMeter, Theme, JokoUI, StreamyViewModel, UiText, ErrorText
-app/src/main/cpp/        libmp3lame 4.1beta1 (vendored, encoder-only, LGPL) + lame_jni.cpp + CMakeLists.txt
+app/src/main/cpp/        libmp3lame 4.0 (vendored, encoder-only, LGPL) + lame_jni.cpp + CMakeLists.txt
 app/src/main/res/        values/ (English default) + values-in/ (Indonesian), xml/ configs, lame_notice.txt
 app/src/debug/           manifest overlay: usesCleartextTraffic for LAN dev servers
 app/src/play/            manifest overlay: strips REQUEST_INSTALL_PACKAGES
