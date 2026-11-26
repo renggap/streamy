@@ -90,10 +90,11 @@ class AudioPipeline(
                 onSinkError()
             }
         }
-        // Pre-encoder level tap. Additive only — null feed (default) means zero work,
-        // so the MP3/AAC streaming path is unchanged when no meter is attached.
+        // Pre-encoder level tap, after gain and the preset chain: the meter shows what the
+        // encoder sees. Additive only — null feed (default) means zero work, so the MP3/AAC
+        // streaming path is unchanged when no meter is attached.
         levelFeed?.let { feed ->
-            feed.push(LevelSnapshot(LevelTap.decimate(pcm, 96), LevelTap.rmsDb(pcm)), System.nanoTime())
+            feed.push(LevelSnapshot(LevelTap.decimate(pcm, 96), LevelTap.rmsDb(pcm), capture.clipped), System.nanoTime())
         }
         return true
     }

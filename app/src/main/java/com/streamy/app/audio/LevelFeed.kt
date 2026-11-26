@@ -6,9 +6,10 @@ import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * A VU-meter snapshot: [samples] is the decimated waveform ([-1,1]), [rmsDb] is the
- * RMS level in dBFS (floored at -90).
+ * RMS level in dBFS (floored at -90), [clip] is the session's latched CLIP lamp (see
+ * [AudioCapture.clipped]).
  */
-class LevelSnapshot(val samples: FloatArray, val rmsDb: Float)
+class LevelSnapshot(val samples: FloatArray, val rmsDb: Float, val clip: Boolean = false)
 
 /**
  * Throttled sink for [LevelSnapshot]s tapped from [AudioPipeline]. Pushed from the audio

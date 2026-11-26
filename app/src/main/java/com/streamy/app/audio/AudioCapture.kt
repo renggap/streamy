@@ -5,20 +5,23 @@ import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.annotation.SuppressLint
+import android.os.Process
 import android.util.Log
 
 /**
  * Reads 16-bit PCM from the mic in fixed-size frames, off the main thread.
  *
- * Uses [MediaRecorder.AudioSource.VOICE_COMMUNICATION] for echo-cancelled, AGC'd
- * speech. Capture dropouts (e.g. another app grabs the mic) surface as repeated
- * short reads; callers map persistent short/zero reads to a stream error.
+ * Default source is [AudioCaptureSource.VOICE_RECOGNITION]: Android's CDD requires AGC and noise
+ * reduction OFF for it, so the [ProcessingPreset] chain below is the only processing. Pre-1.15 the
+ * source was hard-wired to VOICE_COMMUNICATION, whose AGC fought the user's gain slider and whose
+ * noise suppression pumped on quiet speech. Capture dropouts (e.g. another app grabs the mic)
+ * surface as repeated short reads; callers map persistent short/zero reads to a stream error.
  *
  * [gain] is a linear software gain applied to captured PCM before it leaves [start] —
  * the only mic-"volume" knob that works uniformly across Android (hardware gain is not
  * exposed). It feeds both the live encode and the level tap, so the VU meter reflects
- * what the encoder sees. Hard-clips past 0 dBFS (gain > 1.0); callers that want a ceiling
- * should cap the slider.
+ * what the encoder sees. Clipping past 0 dBFS is then caught by the preset's limiter, which
+ * latches [clipped] for the UI.
  *
  * [preferredDevice] routes capture to a user-chosen input (USB / BT / wired). Must be set
  * BEFORE [AudioRecord.startRecording] — post-start re-routing is OEM-flaky. Caveat: the
@@ -32,6 +35,8 @@ class AudioCapture(
     private val frameSamples: Int = 1024,   // ~23ms @44.1k
     initialGain: Float = 1.0f,
     private val preferredDevice: AudioDeviceInfo? = null,
+    private val source: AudioCaptureSource = AudioCaptureSource.VOICE_RECOGNITION,
+    private val preset: ProcessingPreset = ProcessingPreset.SPEECH,
 ) {
     private val channelConfig =
         if (mono) AudioFormat.CHANNEL_IN_MONO else AudioFormat.CHANNEL_IN_STEREO
@@ -42,6 +47,15 @@ class AudioCapture(
     /** Linear mic gain (1.0 = unity). Written from UI thread via binder, read on streamy-audio;
      *  @Volatile gives the happens-before for a 32-bit float. */
     @Volatile var gain: Float = initialGain
+
+    /** The input the system actually opened, for the Settings line ("Built-in mic", a USB interface…). */
+    @Volatile var routedDeviceName: String? = null
+        private set
+
+    /** Latched: the limiter had to take more than [Limiter.CLIP_REPORT_DB] out of a peak since
+     *  [start]. Cleared only by a new capture session. */
+    @Volatile var clipped: Boolean = false
+        private set
 
     /**
      * Called repeatedly with a freshly-filled buffer; return false to stop. A zero-length frame
@@ -60,11 +74,14 @@ class AudioCapture(
         )
         require(minBuf > 0) { "min buffer $minBuf (bad params?)" }
         val frameBytes = frameSamples * 2 * (if (mono) 1 else 2)
-        // Several frames of headroom: a single-frame record buffer overruns whenever the audio
-        // thread is descheduled for one frame-time (~23 ms).
-        val bufBytes = Math.max(minBuf * 2, frameBytes * 4)
+        // ~500 ms of headroom. The old ~93 ms (4 frames) overran whenever the audio thread was
+        // descheduled for longer than that: GC, a binder-heavy UI update, or a busy core. The
+        // cost is at most 0.5 s of extra latency on the FIRST frame only (AudioRecord delivers
+        // as data arrives, it does not wait for the buffer to fill), so it is nearly free.
+        val bufferMs = 500
+        val bufBytes = maxOf(minBuf * 2, frameBytes, sampleRateHz * 2 * (if (mono) 1 else 2) * bufferMs / 1000)
         val rec = AudioRecord(
-            MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+            source.toMediaRecorderSource(),
             sampleRateHz, channelConfig, AudioFormat.ENCODING_PCM_16BIT, bufBytes
         )
         if (rec.state != AudioRecord.STATE_INITIALIZED) {
@@ -80,8 +97,15 @@ class AudioCapture(
         }
         record = rec
         rec.startRecording()
+        // Routing is settled once recording starts; a later change needs a new session anyway.
+        routedDeviceName = runCatching { rec.routedDevice?.productName?.toString() }.getOrNull()
+        clipped = false
+        val chain = VoiceChain(preset, sampleRateHz, channels = if (mono) 1 else 2)
         running = true
         thread = kotlin.concurrent.thread(name = "streamy-audio", isDaemon = true) {
+          // The capture loop is a soft real-time task: without this it shares a plain thread's
+          // scheduling with the encoder and the UI, and a busy core shows up as dropped frames.
+          Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
           val buf = ShortArray(frameSamples * (if (mono) 1 else 2))
           var consecutiveErrors = 0
           try {
@@ -90,6 +114,8 @@ class AudioCapture(
                   if (n > 0) {
                       consecutiveErrors = 0
                       applyGain(buf, n)
+                      chain.process(buf, n)
+                      if (chain.clipped) clipped = true
                       if (!onFrame(buf.copyOf(n))) running = false
                   } else {
                       // Zero/negative = dead mic or transient underrun. Back off instead of
@@ -151,4 +177,11 @@ class AudioCapture(
         /** The dead-mic signal handed to onFrame. Shared, never written. */
         private val DEAD_FRAME = ShortArray(0)
     }
+}
+
+private fun AudioCaptureSource.toMediaRecorderSource(): Int = when (this) {
+    AudioCaptureSource.VOICE_RECOGNITION -> MediaRecorder.AudioSource.VOICE_RECOGNITION
+    AudioCaptureSource.MIC -> MediaRecorder.AudioSource.MIC
+    AudioCaptureSource.UNPROCESSED -> MediaRecorder.AudioSource.UNPROCESSED
+    AudioCaptureSource.VOICE_COMMUNICATION -> MediaRecorder.AudioSource.VOICE_COMMUNICATION
 }
