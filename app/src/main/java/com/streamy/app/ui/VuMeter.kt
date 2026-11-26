@@ -26,6 +26,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.streamy.app.R
 import com.streamy.app.audio.LevelSnapshot
@@ -72,11 +73,14 @@ fun VuMeter(levelsFlow: StateFlow<LevelSnapshot?>, modifier: Modifier = Modifier
     val afterPath = remember { Path() }
 
     val db = snapshot?.rmsDb
+    // Latched for the session by AudioCapture when the limiter takes > 6 dB out of a peak. It
+    // clears with the meter (levelFeed.reset() on stop), so it needs no state of its own.
+    val clipping = snapshot?.clip == true
     // One TalkBack node with the level as words instead of an unlabeled canvas + bare "-23 dB".
-    val a11y = if (db == null) {
-        stringResource(R.string.vu_cd_no_signal)
-    } else {
-        stringResource(R.string.vu_cd_level, dbValue(db))
+    val a11y = when {
+        db == null -> stringResource(R.string.vu_cd_no_signal)
+        clipping -> stringResource(R.string.vu_cd_level, dbValue(db)) + ", " + stringResource(R.string.vu_cd_clip)
+        else -> stringResource(R.string.vu_cd_level, dbValue(db))
     }
 
     Box(
@@ -145,6 +149,18 @@ fun VuMeter(levelsFlow: StateFlow<LevelSnapshot?>, modifier: Modifier = Modifier
                 .align(Alignment.TopEnd)
                 .padding(horizontal = 12.dp, vertical = 8.dp),
         )
+        // CLIP lamp: latched, error-coloured, top-start so it never fights the dB readout.
+        if (clipping) {
+            Text(
+                text = stringResource(R.string.vu_clip),
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+            )
+        }
     }
 }
 

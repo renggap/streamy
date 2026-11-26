@@ -40,6 +40,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.streamy.app.R
+import com.streamy.app.audio.AudioCaptureSource
+import com.streamy.app.audio.ProcessingPreset
 import com.streamy.app.data.ThemeMode
 
 /*
@@ -72,6 +74,9 @@ fun SettingsScreen(
     val selectedDeviceLabel = if (selectedDevice == null) systemDefault
         else inputDevices.firstOrNull { it.name == selectedDevice }?.label ?: selectedDevice
     var deviceExpanded by remember { mutableStateOf(false) }
+    var sourceExpanded by remember { mutableStateOf(false) }
+    var presetExpanded by remember { mutableStateOf(false) }
+    val routedInput by vm.routedInput.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { vm.refreshInputDevices() }
     var pendingClear by remember { mutableStateOf(false) }
 
@@ -124,49 +129,22 @@ fun SettingsScreen(
         }
 
         FieldGroup(stringResource(R.string.settings_group_input)) {
-            ExposedDropdownMenuBox(
+            SettingDropdown(
+                label = stringResource(R.string.settings_input_label),
+                value = selectedDeviceLabel,
                 expanded = deviceExpanded,
                 onExpandedChange = { deviceExpanded = it },
+                onDismiss = { deviceExpanded = false },
             ) {
-                OutlinedTextField(
-                    value = selectedDeviceLabel,
-                    onValueChange = {},
-                    readOnly = true,
-                    label = { Text(stringResource(R.string.settings_input_label)) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(8.dp),
-                    trailingIcon = {
-                        ExposedDropdownMenuDefaults.TrailingIcon(expanded = deviceExpanded)
-                    },
-                    textStyle = MaterialTheme.typography.bodyMedium,
-                    colors = TextFieldDefaults.colors(
-                        focusedContainerColor = MaterialTheme.colorScheme.surface,
-                        unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-                        disabledContainerColor = MaterialTheme.colorScheme.surface,
-                        focusedIndicatorColor = MaterialTheme.colorScheme.primary,
-                        unfocusedIndicatorColor = MaterialTheme.colorScheme.outline,
-                        focusedTextColor = MaterialTheme.colorScheme.onSurface,
-                        unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
-                        cursorColor = MaterialTheme.colorScheme.primary,
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .menuAnchor(),
+                DropdownMenuItem(
+                    text = { Text(systemDefault, style = MaterialTheme.typography.bodyMedium) },
+                    onClick = { vm.setInputDevice(null); deviceExpanded = false },
                 )
-                ExposedDropdownMenu(
-                    expanded = deviceExpanded,
-                    onDismissRequest = { deviceExpanded = false },
-                ) {
+                inputDevices.forEach { d ->
                     DropdownMenuItem(
-                        text = { Text(systemDefault, style = MaterialTheme.typography.bodyMedium) },
-                        onClick = { vm.setInputDevice(null); deviceExpanded = false },
+                        text = { Text(d.label, style = MaterialTheme.typography.bodyMedium) },
+                        onClick = { vm.setInputDevice(d.name); deviceExpanded = false },
                     )
-                    inputDevices.forEach { d ->
-                        DropdownMenuItem(
-                            text = { Text(d.label, style = MaterialTheme.typography.bodyMedium) },
-                            onClick = { vm.setInputDevice(d.name); deviceExpanded = false },
-                        )
-                    }
                 }
             }
             Text(
@@ -174,6 +152,89 @@ fun SettingsScreen(
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+
+            // Labels are resolved here, not in the ViewModel: they are static presentation of
+            // an enum, not state. UNPROCESSED stays visible but disabled when the device lacks
+            // it, with the reason inline, so the option does not silently vanish.
+            val unprocessedSupported = vm.unprocessedSupported
+            SettingDropdown(
+                label = stringResource(R.string.settings_source_label),
+                value = stringResource(
+                    when (mic.source) {
+                        AudioCaptureSource.VOICE_RECOGNITION -> R.string.settings_source_voice_recognition
+                        AudioCaptureSource.MIC -> R.string.settings_source_mic
+                        AudioCaptureSource.UNPROCESSED -> R.string.settings_source_unprocessed
+                        AudioCaptureSource.VOICE_COMMUNICATION -> R.string.settings_source_voice_communication
+                    }
+                ),
+                expanded = sourceExpanded,
+                onExpandedChange = { sourceExpanded = it },
+                onDismiss = { sourceExpanded = false },
+            ) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.settings_source_voice_recognition), style = MaterialTheme.typography.bodyMedium) },
+                    onClick = { vm.setCaptureSource(AudioCaptureSource.VOICE_RECOGNITION); sourceExpanded = false },
+                )
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.settings_source_mic), style = MaterialTheme.typography.bodyMedium) },
+                    onClick = { vm.setCaptureSource(AudioCaptureSource.MIC); sourceExpanded = false },
+                )
+                DropdownMenuItem(
+                    text = {
+                        Column {
+                            Text(stringResource(R.string.settings_source_unprocessed), style = MaterialTheme.typography.bodyMedium)
+                            if (!unprocessedSupported) {
+                                Text(
+                                    stringResource(R.string.settings_source_unprocessed_unsupported),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    },
+                    enabled = unprocessedSupported,
+                    onClick = { vm.setCaptureSource(AudioCaptureSource.UNPROCESSED); sourceExpanded = false },
+                )
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.settings_source_voice_communication), style = MaterialTheme.typography.bodyMedium) },
+                    onClick = { vm.setCaptureSource(AudioCaptureSource.VOICE_COMMUNICATION); sourceExpanded = false },
+                )
+            }
+            SettingDropdown(
+                label = stringResource(R.string.settings_preset_label),
+                value = stringResource(
+                    when (mic.preset) {
+                        ProcessingPreset.SPEECH -> R.string.settings_preset_speech
+                        ProcessingPreset.RAW -> R.string.settings_preset_raw
+                    }
+                ),
+                expanded = presetExpanded,
+                onExpandedChange = { presetExpanded = it },
+                onDismiss = { presetExpanded = false },
+            ) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.settings_preset_speech), style = MaterialTheme.typography.bodyMedium) },
+                    onClick = { vm.setProcessingPreset(ProcessingPreset.SPEECH); presetExpanded = false },
+                )
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.settings_preset_raw), style = MaterialTheme.typography.bodyMedium) },
+                    onClick = { vm.setProcessingPreset(ProcessingPreset.RAW); presetExpanded = false },
+                )
+            }
+            Text(
+                stringResource(R.string.settings_mic_applies_next_start),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            // What the system actually opened (USB/BT can be refused per source): only shown
+            // while a live stream has the mic, so the line never goes stale.
+            routedInput?.let { name ->
+                Text(
+                    stringResource(R.string.settings_active_input, name),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
 
         FieldGroup(stringResource(R.string.settings_group_display)) {
@@ -298,6 +359,56 @@ fun SettingsScreen(
                     Text(stringResource(R.string.action_cancel), style = MaterialTheme.typography.labelLarge)
                 }
             },
+        )
+    }
+}
+
+/** Read-only dropdown field used for the microphone settings. [content] is the menu (its items
+ *  call the ViewModel and collapse the menu). One helper: the styled field was identical for
+ *  every dropdown here. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SettingDropdown(
+    label: String,
+    value: String,
+    expanded: Boolean,
+    onExpandedChange: (Boolean) -> Unit,
+    onDismiss: () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    ExposedDropdownMenuBox(
+        expanded = expanded,
+        onExpandedChange = onExpandedChange,
+    ) {
+        OutlinedTextField(
+            value = value,
+            onValueChange = {},
+            readOnly = true,
+            label = { Text(label) },
+            singleLine = true,
+            shape = RoundedCornerShape(8.dp),
+            trailingIcon = {
+                ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded)
+            },
+            textStyle = MaterialTheme.typography.bodyMedium,
+            colors = TextFieldDefaults.colors(
+                focusedContainerColor = MaterialTheme.colorScheme.surface,
+                unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                disabledContainerColor = MaterialTheme.colorScheme.surface,
+                focusedIndicatorColor = MaterialTheme.colorScheme.primary,
+                unfocusedIndicatorColor = MaterialTheme.colorScheme.outline,
+                focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                cursorColor = MaterialTheme.colorScheme.primary,
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .menuAnchor(),
+        )
+        ExposedDropdownMenu(
+            expanded = expanded,
+            onDismissRequest = onDismiss,
+            content = { content() },
         )
     }
 }

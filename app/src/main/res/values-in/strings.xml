@@ -92,6 +92,8 @@
     <string name="vu_no_signal">—</string>
     <string name="vu_cd_level">Level masukan %1$d dB</string>
     <string name="vu_cd_no_signal">Level masukan: tidak ada sinyal</string>
+    <string name="vu_clip">CLIP</string>
+    <string name="vu_cd_clip">Level terlalu tinggi, limiter sedang menurunkannya</string>
 
     <!-- Audio chooser -->
     <string name="chooser_codec">Codec</string>
@@ -159,10 +161,21 @@
     <string name="settings_group_about">Tentang</string>
     <string name="settings_about_body">Konsol siaran untuk server SHOUTcast v2 dan Icecast.</string>
     <string name="settings_version">Versi %1$s</string>
-    <string name="settings_group_input">Perangkat masukan</string>
+    <string name="settings_group_input">Masukan mikrofon</string>
     <string name="settings_input_label">Mikrofon</string>
     <string name="settings_system_default">Bawaan sistem</string>
     <string name="settings_input_hint">Mikrofon terpilih berlaku saat siaran berikutnya dimulai. Perangkat dicocokkan berdasarkan nama setiap sesi, jadi aman dicabut-pasang atau setelah reboot.</string>
+    <string name="settings_source_label">Sumber tangkapan</string>
+    <string name="settings_source_voice_recognition">Ucapan bersih (disarankan)</string>
+    <string name="settings_source_mic">Mikrofon standar</string>
+    <string name="settings_source_unprocessed">Tanpa pemrosesan (mentah)</string>
+    <string name="settings_source_unprocessed_unsupported">Tidak tersedia di perangkat ini</string>
+    <string name="settings_source_voice_communication">Panggilan suara (peredam bising)</string>
+    <string name="settings_preset_label">Pemrosesan</string>
+    <string name="settings_preset_speech">Ucapan (disarankan)</string>
+    <string name="settings_preset_raw">Mati (hanya limiter)</string>
+    <string name="settings_mic_applies_next_start">Sumber dan pemrosesan berlaku saat siaran berikutnya dimulai.</string>
+    <string name="settings_active_input">Masukan aktif: %1$s</string>
     <string name="settings_group_display">Tampilan</string>
     <string name="settings_theme">Tema</string>
     <string name="settings_theme_light">Terang</string>
