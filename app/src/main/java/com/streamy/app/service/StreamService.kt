@@ -168,6 +168,7 @@ class StreamService : Service() {
                         intent.getStringExtra(EXTRA_TITLE),
                         AudioCaptureSource.parse(intent.getStringExtra(EXTRA_SOURCE)),
                         ProcessingPreset.parse(intent.getStringExtra(EXTRA_PRESET)),
+                        intent.getBooleanExtra(EXTRA_DENOISE, false),
                     )
                 }
             }
@@ -196,6 +197,7 @@ class StreamService : Service() {
         initialTitle: String?,
         captureSource: AudioCaptureSource,
         preset: ProcessingPreset,
+        denoise: Boolean,
     ) {
         // Fresh start: clear any prior shutdown so a subsequent teardown actually runs
         // (matters when the bound service instance is reused across Stop -> Start).
@@ -332,6 +334,7 @@ class StreamService : Service() {
                         preferredDevice = preferredDevice,
                         source = AudioCaptureSource.resolveFor(this@StreamService, captureSource),
                         preset = preset,
+                        denoise = denoise,
                     )
                     val p = AudioPipeline(
                         capture = cap,
@@ -645,6 +648,7 @@ class StreamService : Service() {
         const val EXTRA_DEVICE_NAME = "com.streamy.app.extra.DEVICE_NAME"
         const val EXTRA_SOURCE = "com.streamy.app.extra.SOURCE"
         const val EXTRA_PRESET = "com.streamy.app.extra.PRESET"
+        const val EXTRA_DENOISE = "com.streamy.app.extra.DENOISE"
         const val NOTIF_ID = 0x5bee7
 
         /** Minimum interval between Backpressure-driven Live emissions (≈4 Hz). */

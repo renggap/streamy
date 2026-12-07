@@ -12,7 +12,7 @@ Android app (Kotlin/Compose) that streams mic audio to SHOUTcast v2 (DNAS2), SHO
 ./gradlew :app:assembleDebug              # debug APK (native NDK MP3 lib builds via CMake)
 ./gradlew :app:assembleRelease            # signed only if keystore set in local.properties
 ./gradlew :app:bundlePlay                 # signed Play AAB (app/build/outputs/bundle/play/)
-./gradlew :app:testDebugUnitTest          # JVM unit tests, no network (baseline: 106 tests, 7 env-gated skips)
+./gradlew :app:testDebugUnitTest          # JVM unit tests, no network (baseline: 135 tests, 7 env-gated skips; count real XML, see below)
 ./gradlew :app:testDebugUnitTest --rerun-tasks   # force a real run; without it Gradle may report UP-TO-DATE
 ./gradlew :app:lintDebug
 ./gradlew :app:connectedDebugAndroidTest  # instrumented; needs device/emulator + real server creds
@@ -44,7 +44,8 @@ Everything secret stays in `local.properties` or the shell: test-server creds, a
 ```
 app/src/main/java/com/streamy/app/
   audio/   AudioCapture, AudioPipeline, Encoder, EncoderFactory, Mp3Encoder (JNI), AacEncoder,
-           StreamSink (holds Mp3DirectSink / Mp3TranscodeSink), LevelTap/LevelFeed
+           StreamSink (holds Mp3DirectSink / Mp3TranscodeSink), LevelTap/LevelFeed,
+           RnnoiseDenoiser (JNI into cpp/denoise; off unless MicSettings.denoise)
   net/     UvoxClient (Ultravox 2.1 + XTEA), ShoutcastV1Client (v1 DJ login, dials port + 1),
            IcecastSourceClient (ICE/1.0), FallbackSourceClient (DJ port chain, sticky),
            PlainHttp (raw-socket title GETs), UpdateChecker (GitHub Releases updater),
@@ -57,14 +58,19 @@ app/src/main/java/com/streamy/app/
   ui/      StreamyNavigation, HomeScreen, ServerProfilesScreen, EditProfileScreen, SettingsScreen,
            BitrateChooser, VuMeter, Theme, JokoUI, StreamyViewModel, UiText, ErrorText
 app/src/main/cpp/    vendored libmp3lame 4.0 (encoder-only; config.h preconfigured, mpglib not vendored) + lame_jni.cpp
-app/src/main/res/    values/ (English default), values-in/ (Indonesian, full parity), xml/, raw/lame_notice.txt
+                     + vendored rnnoise 0.2 (BSD-3-Clause; README.streamy.md has provenance; one header,
+                     os_support.h, is Streamy's because upstream takes it from Opus)
+                     + denoise/ (streamy_denoise.c rate bridge, pure C, host-tested; denoise_jni.cpp)
+app/src/main/res/    values/ (English default), values-in/ (Indonesian, full parity), xml/, raw/ (lame_notice.txt,
+                     rnnoise_notice.txt — never stripped)
 app/src/debug/       manifest overlay: usesCleartextTraffic="true" for LAN dev servers
 app/src/play/        manifest overlay: strips REQUEST_INSTALL_PACKAGES
 app/src/test/        JVM tests; silence.mp3 is a test fixture
 app/src/androidTest/ IntegrationTest, EncoderFactoryTest, StreamServiceLifecycleTest
 app/schemas/         exported Room schema JSON (commit when AppDatabase.version bumps)
 app/scripts/         dev reference tools, not app code: xtea_ref.py (XTEA golden vectors),
-                     lame_readback.c (host LAME probe), gen_play_assets.py (Play store graphics)
+                     lame_readback.c (host LAME probe), denoise_host/run.sh (host test for cpp/denoise),
+                     gen_play_assets.py (Play store graphics)
 docs/                protocol references, dated plans, findings, code reviews — history, do not delete
 web/                 static site on Cloudflare Pages, Bahasa Indonesia (landing, /android/,
                      /desktop/, /panel/, /privacy/). Project `streamy-app` is NOT git-connected:
@@ -74,6 +80,7 @@ web/                 static site on Cloudflare Pages, Bahasa Indonesia (landing,
 ## Hard rules
 
 - **LAME is LGPL.** Vendored under `app/src/main/cpp/lame/`. Don't strip `app/src/main/res/raw/lame_notice.txt`; keep the shared-.so build model. When touching `cpp/`, verify with a full `:app:assembleDebug` (CMake glob only picks `libmp3lame/*.c`).
+- **RNNoise is BSD-3-Clause.** Vendored unmodified under `app/src/main/cpp/rnnoise/` (v0.2 + pinned model). Don't strip `app/src/main/res/raw/rnnoise_notice.txt`. RNNoise takes int16-scale floats at 48 kHz mono only; `cpp/denoise/streamy_denoise.c` does the bridging and must stay pure C so `app/scripts/denoise_host/run.sh` can test it on the host. **Two different proofs.** `run.sh` (plain, then once under ASan, see its header) proves the DSP: counts, flatness, latency, FIFO bounds. Only a full `:app:assembleDebug` proves the ARM build: the host is x86 and takes `vec_avx.h`, so it never compiles the `vec_neon.h` include chain that needs `os_support.h`. Run both after touching `cpp/denoise/` or `cpp/rnnoise/`. Every failure mode so far has been silent: normalised input bypasses the network, a mis-normalised phase attenuates 44 dB with perfect sample counts, a wrong tap pairing droops treble while every coefficient set is flat on paper, an over-sized FIFO prime is tens of ms of dead silence.
 - **Protocol behavior is live-verified.** Ultravox handshake, XTEA auth, ADTS-wrapped AAC, in-stream `0x902` metadata are pinned by golden vectors (`UvoxXteaTest`) and live tests. Read `docs/ultravox-2.1.md`, `docs/plans/2026-07-18-uvox-finding.md`, and `docs/dj-protocols-2026-10-31.md` before changing `net/`. If a protocol change is unavoidable, keep golden vectors in sync deliberately.
 - **DJ port chain is live-derived.** SHOUTcast DJ (`DjProtocol.ULTRAVOX`): v1 on `djPort + 1`, then Ultravox on `djPort`, then `djPort + 2` (Centova convention). `FallbackSourceClient` is sticky after the first success so a reconnect never switches protocol mid-show. Don't reorder without a real `sc_trans` to test against.
 - **Title updates must not use `HttpURLConnection`.** Release builds forbid cleartext HTTP for the HTTP stack (`network_security_config.xml`); that silently killed DJ title pushes once. They go through `net/PlainHttp` over a raw socket. Spaces encode as `%20`, never `+` (`WireSafety.urlEncode`) — `+` aired literally as "Kajian+Pagi".

@@ -20,6 +20,7 @@ Website: <https://streamy-app.pages.dev/> (Indonesian) · Privacy policy: <https
 - **Real oscilloscope + VU meter** — the actual mic PCM waveform (pre-encoder, RMS in dBFS, decimated at ~30 fps).
 - **Mic input and gain** — pick a built-in / USB / wired / Bluetooth input, with a live mic volume slider. Capture source is selectable: clean speech (`VOICE_RECOGNITION`, the default), standard microphone, unprocessed (where the device has it), or voice call (`VOICE_COMMUNICATION`). The input Android actually routed to is shown on air.
 - **Speech processing** — Settings → Microphone input → Processing: *Speech* (recommended) runs an 80 Hz high-pass, a 3:1 compressor (−20 dBFS threshold) and a peak limiter at −1.5 dBFS before the encoder; *Off* leaves the limiter only. The VU meter lights **CLIP** when the capture clips.
+- **Noise suppression** (optional, off by default) — Settings → Microphone input → Noise suppression: [RNNoise](https://github.com/xiph/rnnoise) removes background noise before the speech chain. Works at every capture rate and channel count. Costs about 1 ms per frame on a phone, adds 30–34 ms of latency, and grows the app by about 5.6 MB (the neural-net model).
 - **Multiple server profiles** (Room) — host, port, stream id / mount, passwords, DJ user and port, per-profile audio settings.
 - **Light / dark theme** — Settings → Display → Theme: Light (default), Dark, or Follow system. Optional keep-screen-on while on air.
 - **Bahasa Indonesia + English UI** — Indonesian (`values-in`) is fully translated, 195/195 translatable strings. The foreground notifications are still English-only.
@@ -157,7 +158,8 @@ Credentials go in your shell environment or `local.properties`, never in source 
 app/src/main/java/com/streamy/app/
   audio/    AudioCapture, AudioPipeline, Encoder, EncoderFactory, Mp3Encoder (JNI), AacEncoder,
             StreamSink (+ Mp3DirectSink / Mp3TranscodeSink), LevelTap/LevelFeed,
-            Dynamics (Limiter, HighPass, Compressor, VoiceChain, AudioCaptureSource)
+            Dynamics (Limiter, HighPass, Compressor, VoiceChain, AudioCaptureSource),
+            RnnoiseDenoiser (JNI)
   net/      UvoxClient + UvoxXtea (Ultravox 2.1), ShoutcastV1Client (v1 DJ login),
             IcecastSourceClient (ICE/1.0), FallbackSourceClient (DJ port chain),
             SourceClient, StreamTransport, PlainHttp (raw-socket title GETs),
@@ -170,14 +172,18 @@ app/src/main/java/com/streamy/app/
   ui/       StreamyNavigation, HomeScreen, ServerProfilesScreen, EditProfileScreen, SettingsScreen,
             BitrateChooser, VuMeter, Theme, JokoUI, StreamyViewModel, UiText, ErrorText
 app/src/main/cpp/        libmp3lame 4.0 (vendored, encoder-only, LGPL) + lame_jni.cpp + CMakeLists.txt
-app/src/main/res/        values/ (English default) + values-in/ (Indonesian), xml/ configs, lame_notice.txt
+                         rnnoise 0.2 (vendored, BSD-3-Clause) + denoise/ (rate bridge, JNI)
+app/src/main/res/        values/ (English default) + values-in/ (Indonesian), xml/ configs,
+                         lame_notice.txt, rnnoise_notice.txt
 app/src/debug/           manifest overlay: usesCleartextTraffic for LAN dev servers
 app/src/play/            manifest overlay: strips REQUEST_INSTALL_PACKAGES
 app/src/test/            JVM tests (incl. env-gated *LiveTest); silence.mp3 is a fixture
 app/src/androidTest/     IntegrationTest, EncoderFactoryTest, StreamServiceLifecycleTest
 app/schemas/             exported Room schema JSON (v5)
 app/scripts/             dev reference tools, not app code: xtea_ref.py (XTEA golden vectors),
-                         lame_readback.c (host LAME probe), gen_play_assets.py (Play store graphics)
+                         lame_readback.c (host LAME probe), denoise_host/ (host RNNoise bridge
+                         test: count conservation, resampler flatness, noise reduction, latency),
+                         gen_play_assets.py (Play store graphics)
 docs/                    protocol references, dated plans, findings, code reviews — history, do not delete
 web/                     static site on Cloudflare Pages (Bahasa Indonesia): landing, /android/,
                          /desktop/, /panel/ (+ operational guide), /privacy/
@@ -186,5 +192,7 @@ web/                     static site on Cloudflare Pages (Bahasa Indonesia): lan
 ## License
 
 `libmp3lame` (LAME) is **LGPL-2.0+**, vendored under `app/src/main/cpp/lame/` and built as a shared `.so` (`libstreamy_lame.so`). The notice and source offer are in `app/src/main/res/raw/lame_notice.txt`, shown in-app under Settings.
+
+`rnnoise` is **BSD-3-Clause**, vendored under `app/src/main/cpp/rnnoise/` (upstream sources unmodified; one header, `os_support.h`, is Streamy's because upstream takes it from Opus — provenance in its `README.streamy.md`) and built into `libstreamy_denoise.so` together with Streamy's rate bridge. The notice is in `app/src/main/res/raw/rnnoise_notice.txt`, shown in-app under Settings.
 
 The rest of the app is the author's to license.

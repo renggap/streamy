@@ -174,6 +174,8 @@
     <string name="settings_preset_label">Pemrosesan</string>
     <string name="settings_preset_speech">Ucapan (disarankan)</string>
     <string name="settings_preset_raw">Mati (hanya limiter)</string>
+    <string name="settings_denoise">Peredam bising</string>
+    <string name="settings_denoise_hint">Menghilangkan bising latar dengan RNNoise. Menambah sedikit jeda.</string>
     <string name="settings_mic_applies_next_start">Sumber dan pemrosesan berlaku saat siaran berikutnya dimulai.</string>
     <string name="settings_active_input">Masukan aktif: %1$s</string>
     <string name="settings_group_display">Tampilan</string>
@@ -185,6 +187,7 @@
     <string name="settings_keep_screen_on_hint">Layar hanya dibuat tetap menyala selama Anda mengudara.</string>
     <string name="settings_group_legal">Legal</string>
     <string name="settings_lame_unavailable">Pemberitahuan LAME tidak tersedia.</string>
+    <string name="settings_rnnoise_unavailable">Pemberitahuan RNNoise tidak tersedia.</string>
     <string name="settings_cleartext_note">HTTP tanpa enkripsi diaktifkan di build debug untuk server pengembangan LAN. Build rilis membatasi klien HTTP ke TLS; protokol source raw-socket (SHOUTcast/Ultravox/Icecast) tidak terpengaruh.</string>
     <string name="settings_group_data">Data</string>
     <plurals name="settings_profiles_stored">

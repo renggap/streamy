@@ -169,6 +169,7 @@ class StreamyViewModel(app: Application) : AndroidViewModel(app) {
             deviceName = prefs.getString(KEY_DEVICE, null)?.takeIf { s -> s.isNotBlank() },
             source = AudioCaptureSource.parse(prefs.getString(KEY_SOURCE, null)),
             preset = ProcessingPreset.parse(prefs.getString(KEY_PRESET, null)),
+            denoise = prefs.getBoolean(KEY_DENOISE, false),
         )
     )
     val micSettings: StateFlow<MicSettings> = _micSettings.asStateFlow()
@@ -417,6 +418,7 @@ class StreamyViewModel(app: Application) : AndroidViewModel(app) {
     fun setInputDevice(name: String?) = updateMic { it.copy(deviceName = name?.takeIf { n -> n.isNotBlank() }) }
     fun setCaptureSource(source: AudioCaptureSource) = updateMic { it.copy(source = source) }
     fun setProcessingPreset(preset: ProcessingPreset) = updateMic { it.copy(preset = preset) }
+    fun setDenoise(on: Boolean) = updateMic { it.copy(denoise = on) }
 
     private fun updateMic(edit: (MicSettings) -> MicSettings) {
         val next = edit(_micSettings.value)
@@ -426,6 +428,7 @@ class StreamyViewModel(app: Application) : AndroidViewModel(app) {
                 .putString(KEY_DEVICE, next.deviceName)
                 .putString(KEY_SOURCE, next.source.name)
                 .putString(KEY_PRESET, next.preset.name)
+                .putBoolean(KEY_DENOISE, next.denoise)
                 .apply()
         }
     }
@@ -778,6 +781,7 @@ class StreamyViewModel(app: Application) : AndroidViewModel(app) {
         private const val KEY_DEVICE = "input_device_name"
         private const val KEY_SOURCE = "capture_source"
         private const val KEY_PRESET = "processing_preset"
+        private const val KEY_DENOISE = "rnnoise_denoise"
         private const val KEY_SELECTED_PROFILE = "selected_profile_id"
         private const val KEY_STREAM_PROFILE = "stream_profile_id"
         private const val KEY_KEEP_SCREEN_ON = "keep_screen_on_live"

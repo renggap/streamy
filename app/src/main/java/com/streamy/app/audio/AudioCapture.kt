@@ -23,6 +23,12 @@ import android.util.Log
  * what the encoder sees. Clipping past 0 dBFS is then caught by the preset's limiter, which
  * latches [clipped] for the UI.
  *
+ * [preset] is the fixed processing chain (high-pass, compressor, limiter); [denoise] adds
+ * RNNoise suppression before it. Both run before the buffer leaves [start], so the live
+ * encode, any local recording and the level tap all see the same audio. RNNoise adds ~33 ms
+ * of latency and ~1 ms per frame on a phone; it expects a healthy level, so it sits after
+ * [gain] and before the preset, whose limiter stays last in the chain.
+ *
  * [preferredDevice] routes capture to a user-chosen input (USB / BT / wired). Must be set
  * BEFORE [AudioRecord.startRecording] — post-start re-routing is OEM-flaky. Caveat: the
  * voice-communication preprocessor is bound to the built-in voice path on some OEMs and
@@ -37,6 +43,7 @@ class AudioCapture(
     private val preferredDevice: AudioDeviceInfo? = null,
     private val source: AudioCaptureSource = AudioCaptureSource.VOICE_RECOGNITION,
     private val preset: ProcessingPreset = ProcessingPreset.SPEECH,
+    private val denoise: Boolean = false,
 ) {
     private val channelConfig =
         if (mono) AudioFormat.CHANNEL_IN_MONO else AudioFormat.CHANNEL_IN_STEREO
@@ -100,6 +107,9 @@ class AudioCapture(
         // Routing is settled once recording starts; a later change needs a new session anyway.
         routedDeviceName = runCatching { rec.routedDevice?.productName?.toString() }.getOrNull()
         clipped = false
+        // Created here, not in the constructor: a failed load must not throw from a service's
+        // field initialiser, and it belongs to this session like the AudioRecord does.
+        val denoiser = if (denoise) RnnoiseDenoiser(sampleRateHz, if (mono) 1 else 2, frameSamples) else null
         val chain = VoiceChain(preset, sampleRateHz, channels = if (mono) 1 else 2)
         running = true
         thread = kotlin.concurrent.thread(name = "streamy-audio", isDaemon = true) {
@@ -114,6 +124,7 @@ class AudioCapture(
                   if (n > 0) {
                       consecutiveErrors = 0
                       applyGain(buf, n)
+                      denoiser?.process(buf, n)
                       chain.process(buf, n)
                       if (chain.clipped) clipped = true
                       if (!onFrame(buf.copyOf(n))) running = false
@@ -131,6 +142,9 @@ class AudioCapture(
           } catch (t: Throwable) {
               Log.e(TAG, "capture loop aborted", t)
               running = false
+          } finally {
+              // Audio thread only: the denoiser is created and used here, so no cross-thread close.
+              denoiser?.close()
           }
         }
     }

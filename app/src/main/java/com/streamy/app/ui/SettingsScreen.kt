@@ -95,6 +95,11 @@ fun SettingsScreen(
             context.resources.openRawResource(R.raw.lame_notice).bufferedReader().use { it.readText() }
         }.getOrNull()
     }
+    val rnnoiseNotice by produceState<String?>(initialValue = "") {
+        value = runCatching {
+            context.resources.openRawResource(R.raw.rnnoise_notice).bufferedReader().use { it.readText() }
+        }.getOrNull()
+    }
 
     Column(
         modifier = modifier
@@ -221,6 +226,33 @@ fun SettingsScreen(
                     onClick = { vm.setProcessingPreset(ProcessingPreset.RAW); presetExpanded = false },
                 )
             }
+            // Same whole-row toggle as "Keep screen on": 48dp target, one TalkBack node.
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .toggleable(
+                        value = mic.denoise,
+                        role = Role.Switch,
+                        onValueChange = vm::setDenoise,
+                    )
+                    .padding(vertical = 4.dp),
+            ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        stringResource(R.string.settings_denoise),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        stringResource(R.string.settings_denoise_hint),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(checked = mic.denoise, onCheckedChange = null)
+            }
             Text(
                 stringResource(R.string.settings_mic_applies_next_start),
                 style = MaterialTheme.typography.labelSmall,
@@ -306,6 +338,11 @@ fun SettingsScreen(
         FieldGroup(stringResource(R.string.settings_group_legal)) {
             Text(
                 lameNotice ?: stringResource(R.string.settings_lame_unavailable),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                rnnoiseNotice ?: stringResource(R.string.settings_rnnoise_unavailable),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

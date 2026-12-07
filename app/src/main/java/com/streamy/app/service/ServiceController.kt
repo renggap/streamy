@@ -17,6 +17,8 @@ data class MicSettings(
     val deviceName: String?,
     val source: AudioCaptureSource,
     val preset: ProcessingPreset,
+    /** RNNoise noise suppression (adds ~33 ms latency). Off by default. */
+    val denoise: Boolean = false,
 ) {
     companion object {
         /** System default input, clean speech source, speech preset: what the services fall back to. */
@@ -40,17 +42,18 @@ object ServiceController {
         val intent = Intent(context, StreamService::class.java).apply {
             action = StreamService.ACTION_START
             putExtra(StreamService.EXTRA_PROFILE_ID, profileId)
-            putMicExtras(mic, StreamService.EXTRA_DEVICE_NAME, StreamService.EXTRA_SOURCE, StreamService.EXTRA_PRESET)
+            putMicExtras(mic, StreamService.EXTRA_DEVICE_NAME, StreamService.EXTRA_SOURCE, StreamService.EXTRA_PRESET, StreamService.EXTRA_DENOISE)
             title?.let { putExtra(StreamService.EXTRA_TITLE, it) }
         }
         ContextCompat.startForegroundService(context, intent)
     }
 
     /** The two services declare their own extra names (equal values, kept independent); pass them in. */
-    private fun Intent.putMicExtras(mic: MicSettings, device: String, source: String, preset: String) {
+    private fun Intent.putMicExtras(mic: MicSettings, device: String, source: String, preset: String, denoise: String) {
         mic.deviceName?.let { putExtra(device, it) }
         putExtra(source, mic.source.name)
         putExtra(preset, mic.preset.name)
+        putExtra(denoise, mic.denoise)
     }
 
     fun stop(context: Context) {
@@ -85,7 +88,7 @@ object ServiceController {
         val intent = Intent(context, RecordService::class.java).apply {
             action = RecordService.ACTION_START
             putExtra(RecordService.EXTRA_PROFILE_ID, profileId)
-            putMicExtras(mic, RecordService.EXTRA_DEVICE_NAME, RecordService.EXTRA_SOURCE, RecordService.EXTRA_PRESET)
+            putMicExtras(mic, RecordService.EXTRA_DEVICE_NAME, RecordService.EXTRA_SOURCE, RecordService.EXTRA_PRESET, RecordService.EXTRA_DENOISE)
         }
         ContextCompat.startForegroundService(context, intent)
     }

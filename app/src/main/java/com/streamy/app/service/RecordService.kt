@@ -109,6 +109,7 @@ class RecordService : Service() {
                         intent.getStringExtra(EXTRA_DEVICE_NAME),
                         AudioCaptureSource.parse(intent.getStringExtra(EXTRA_SOURCE)),
                         ProcessingPreset.parse(intent.getStringExtra(EXTRA_PRESET)),
+                        intent.getBooleanExtra(EXTRA_DENOISE, false),
                     )
                 }
             }
@@ -122,6 +123,7 @@ class RecordService : Service() {
         deviceName: String?,
         captureSource: AudioCaptureSource,
         preset: ProcessingPreset,
+        denoise: Boolean,
     ) {
         synchronized(this) { shuttingDown = false }
         scope.launch {
@@ -174,6 +176,7 @@ class RecordService : Service() {
                             preferredDevice = preferredDevice,
                             source = AudioCaptureSource.resolveFor(this@RecordService, captureSource),
                             preset = preset,
+                            denoise = denoise,
                         ),
                         encoder = enc,
                         transport = null,
@@ -326,6 +329,7 @@ class RecordService : Service() {
         const val EXTRA_DEVICE_NAME = "com.streamy.app.extra.DEVICE_NAME"
         const val EXTRA_SOURCE = "com.streamy.app.extra.SOURCE"
         const val EXTRA_PRESET = "com.streamy.app.extra.PRESET"
+        const val EXTRA_DENOISE = "com.streamy.app.extra.DENOISE"
         const val NOTIF_ID = 0x5bee8
     }
 }

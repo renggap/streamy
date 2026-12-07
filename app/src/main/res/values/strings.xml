@@ -181,6 +181,8 @@
     <string name="settings_preset_label">Processing</string>
     <string name="settings_preset_speech">Speech (recommended)</string>
     <string name="settings_preset_raw">Off (limiter only)</string>
+    <string name="settings_denoise">Noise suppression</string>
+    <string name="settings_denoise_hint">Remove background noise with RNNoise. Adds a little delay.</string>
     <string name="settings_mic_applies_next_start">Source and processing apply the next time you start.</string>
     <string name="settings_active_input">Active input: %1$s</string>
     <string name="settings_group_display">Display</string>
@@ -192,6 +194,7 @@
     <string name="settings_keep_screen_on_hint">The screen stays awake only while you are on air.</string>
     <string name="settings_group_legal">Legal</string>
     <string name="settings_lame_unavailable">LAME notice unavailable.</string>
+    <string name="settings_rnnoise_unavailable">RNNoise notice unavailable.</string>
     <string name="settings_cleartext_note">Cleartext HTTP is enabled in debug builds for LAN dev servers. Release builds restrict HTTP clients to TLS; the raw-socket source protocol (SHOUTcast/Ultravox/Icecast) is unaffected.</string>
     <string name="settings_group_data">Data</string>
     <plurals name="settings_profiles_stored">
