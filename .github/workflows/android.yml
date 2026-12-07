@@ -46,6 +46,15 @@ jobs:
       - name: Unit tests
         run: ./gradlew :app:testDebugUnitTest
 
+      # Room re-exports app/schemas on every build. If AppDatabase.version was bumped and the
+      # new JSON was not committed, the build just regenerated it: fail here, with the diff as
+      # the message, instead of shipping a schema drift (AGENTS.md "Room schema is exported").
+      - name: Room schema is committed
+        run: |
+          git diff --exit-code -- app/schemas
+          git ls-files --others --exclude-standard -- app/schemas | grep -q . \
+            && { echo "::error::untracked Room schema JSON, commit it:"; git ls-files --others --exclude-standard -- app/schemas; exit 1; } || true
+
       - name: Lint
         run: ./gradlew :app:lintDebug
 

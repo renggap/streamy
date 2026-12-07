@@ -1,0 +1,135 @@
+package com.streamy.app
+
+import com.google.common.truth.Truth.assertThat
+import com.google.common.truth.Truth.assertWithMessage
+import org.junit.Test
+import java.io.File
+
+/**
+ * The "Hard rules" in AGENTS.md that a file on disk can decide, as tests instead of prose.
+ * Each test reads the real config, so a failure names the rule and the file that broke it.
+ * Rules about judgement, history or environment (which docs to read, why a protocol quirk
+ * exists, how to run lint) stay in AGENTS.md: nothing here can check those.
+ *
+ * These files are not Gradle inputs of the test task. After editing only one of them,
+ * `testDebugUnitTest` can be UP-TO-DATE and re-serve the previous result: use --rerun-tasks
+ * locally, same as when counting tests. CI always runs cold.
+ *
+ * Working directory is the app module under Gradle's unit-test task.
+ */
+class RepoRulesTest {
+    private val module = File(".").canonicalFile.also { check(it.name == "app") { "cwd ${it.path}" } }
+    private val root = module.parentFile!!
+    private fun src(path: String) = File(module, "src/$path").readText()
+    private fun sources(dir: String): List<File> = File(module, "src/$dir").walkTopDown().filter { it.extension == "kt" }.toList()
+
+    /** L23 + L91: CI installs the NDK/CMake the Gradle build asks for. */
+    @Test
+    fun `ci toolchain versions match build gradle kts`() {
+        val ci = File(root, ".github/workflows/android.yml").readText()
+        val gradle = File(module, "build.gradle.kts").readText()
+        val ndk = Regex("""ndkVersion\s*=\s*"([^"]+)"""").find(gradle)!!.groupValues[1]
+        val cmake = Regex("""version\s*=\s*"([^"]+)"""").find(gradle)!!.groupValues[1]
+        assertWithMessage("NDK_VERSION in android.yml").that(ci).contains("NDK_VERSION: \"$ndk\"")
+        assertWithMessage("CMAKE_VERSION in android.yml").that(ci).contains("CMAKE_VERSION: \"$cmake\"")
+    }
+
+    /** L82, L83: LGPL / BSD notices ship in the APK. A missing file is a licence breach. */
+    @Test
+    fun `licence notice resources exist`() {
+        val raw = File(module, "src/main/res/raw").list()!!.toSet()
+        assertThat(raw).containsAtLeast("lame_notice.txt", "rnnoise_notice.txt")
+    }
+
+    /** L89: Play builds never self-update. Play policy. */
+    @Test
+    fun `play build strips self update`() {
+        val manifest = src("play/AndroidManifest.xml")
+        assertThat(manifest).contains("android.permission.REQUEST_INSTALL_PACKAGES")
+        assertThat(manifest).contains("tools:node=\"remove\"")
+        val gradle = File(module, "build.gradle.kts").readText()
+        val playBlock = gradle.substringAfter("create(\"play\")").substringBefore("\n    }")
+        assertThat(playBlock).contains("IN_APP_UPDATE\", \"false\"")
+    }
+
+    /** L88: cleartext HTTP is off for release, on only in the debug overlay. */
+    @Test
+    fun `cleartext http is debug only`() {
+        assertThat(src("main/res/xml/network_security_config.xml"))
+            .contains("cleartextTrafficPermitted=\"false\"")
+        assertThat(src("main/AndroidManifest.xml")).doesNotContain("usesCleartextTraffic=\"true\"")
+        assertThat(src("play/AndroidManifest.xml")).doesNotContain("usesCleartextTraffic")
+        assertThat(src("debug/AndroidManifest.xml")).contains("usesCleartextTraffic=\"true\"")
+    }
+
+    /** L99: Indonesian is a full translation. Lint already fails the build on a string missing
+     *  from values-in (MissingTranslation is an Error, measured). It does not flag the reverse:
+     *  a stale or misspelled name in values-in that values/ never declared. That is this test. */
+    @Test
+    fun `indonesian strings have full parity`() {
+        val names = { p: String ->
+            Regex("""<string name="([^"]+)"""").findAll(src(p)).map { it.groupValues[1] }.toSet()
+        }
+        val en = names("main/res/values/strings.xml")
+        val id = names("main/res/values-in/strings.xml")
+        assertWithMessage("in values-in but not values").that(id - en).isEmpty()
+    }
+
+    /** L94: control bytes make grep treat a .kt file as binary and skip it. Happened once. */
+    @Test
+    fun `kotlin sources are greppable`() {
+        val bad = Regex("""[\x00-\x08\x0B\x0C\x0E-\x1F]""")
+        val offenders = (sources("main") + sources("test") + sources("androidTest"))
+            .filter { bad.containsMatchIn(it.readText()) }.map { it.path }
+        assertThat(offenders).isEmpty()
+    }
+
+    /** L86: title updates go over net/PlainHttp. HttpURLConnection is only the HTTPS updater. */
+    @Test
+    fun `only the update checker uses http url connection`() {
+        val users = File(module, "src/main/java/com/streamy/app/net").walkTopDown()
+            .filter { it.extension == "kt" && it.readText().contains("import java.net.HttpURLConnection") }
+            .map { it.name }.toList()
+        assertThat(users).containsExactly("UpdateChecker.kt")
+    }
+
+    /** L90: AAC is UI-disabled pending a real DNAS2 re-verification. */
+    @Test
+    fun `aac is disabled at every bitrate chooser call site`() {
+        val call = Regex("""(?<!fun )BitrateChooser\(""")
+        // Args run to the matching ')': call sites span many lines.
+        fun argsOf(text: String, open: Int): String {
+            var depth = 0
+            for (i in open until text.length) {
+                when (text[i]) { '(' -> depth++; ')' -> { depth--; if (depth == 0) return text.substring(open, i) } }
+            }
+            return text.substring(open)
+        }
+        val callSites = sources("main/java/com/streamy/app/ui").flatMap { f ->
+            val text = f.readText()
+            call.findAll(text).map { f.name to argsOf(text, it.range.first + "BitrateChooser".length) }.toList()
+        }
+        assertWithMessage("expected BitrateChooser call sites").that(callSites).isNotEmpty()
+        assertWithMessage("BitrateChooser call sites without allowAac = false")
+            .that(callSites.filter { !it.second.contains("allowAac = false") }.map { it.first }).isEmpty()
+    }
+
+    /** L87: a stream or recording cannot resume after a process kill. Scoped to each
+     *  onStartCommand body: START_NOT_STICKY contains START_STICKY as a substring. */
+    @Test
+    fun `services are not sticky`() {
+        val services = sources("main/java/com/streamy/app/service")
+            .filter { it.readText().contains("override fun onStartCommand") }
+        assertThat(services.map { it.name }).containsAtLeast("StreamService.kt", "RecordService.kt")
+        services.forEach { f ->
+            val body = f.readText().substringAfter("override fun onStartCommand").substringBefore("\n    }")
+            val returns = Regex("""return (START_\w+)""").findAll(body).map { it.groupValues[1] }.toList()
+            // Two legitimate returns (null-intent guard + fall-through): every one must be NOT_STICKY.
+            assertWithMessage("${f.name} onStartCommand returns").that(returns).isNotEmpty()
+            assertWithMessage("${f.name} onStartCommand returns").that(returns.none { it != "START_NOT_STICKY" }).isTrue()
+            // A bare `return` or a sticky constant spelled indirectly would dodge the regex.
+            assertWithMessage("${f.name} onStartCommand return count").that(Regex("""\breturn\b""").findAll(body).count())
+                .isEqualTo(returns.size)
+        }
+    }
+}

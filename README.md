@@ -74,7 +74,7 @@ Summary:
 ./gradlew :app:assembleDebug        # debug APK (native MP3 lib built via CMake)
 ./gradlew :app:assembleRelease      # signed release APK (keystore via local.properties, see below)
 ./gradlew :app:bundlePlay           # signed Play AAB → app/build/outputs/bundle/play/app-play.aab
-./gradlew :app:testDebugUnitTest    # JVM unit tests, no network (106 tests, 7 env-gated skips)
+./gradlew :app:testDebugUnitTest    # JVM unit tests, no network (144 tests, 7 env-gated skips)
 ./gradlew :app:lintDebug
 ```
 
