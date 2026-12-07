@@ -80,6 +80,8 @@ static void resampler_init(Resampler *r, int in_rate, int out_rate) {
         h[i] = (float) (2.0 * cutoff * sinc * bessel_i0(KAISER_BETA * sqrtf(1.0f - (float) (tt * tt))) / denom);
         dc += h[i];
     }
+    // ponytail: the whole polyphase table, up*TAPS floats (50*96 at 44.1 kHz, 19 KB per
+    // resampler). Interpolate from one prototype at run time if memory ever matters.
     r->coef = (float *) malloc(sizeof(float) * TAPS * r->stride);
     // Unity DC gain PER PHASE. Each phase takes every `up`-th grid point, so the tap sums
     // over all phases add up to `dc`; scaling by up/dc makes each phase sum to 1. Missing
@@ -105,6 +107,8 @@ static int resample(Resampler *r, const float *in, int n_in, float *out, int out
             r->m++;
             continue;
         }
+        // ponytail: shift the whole history per sample (TAPS floats). A ring buffer saves
+        // ~95 floats of memmove per sample; at 48 kHz that is under 1% of a core, so not yet.
         memmove(r->hist, r->hist + 1, sizeof(float) * (TAPS - 1));
         r->hist[TAPS - 1] = in[i];
         // Output m sits at grid index m*down, between the inputs at floor(m*down/up) and

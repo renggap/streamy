@@ -23,7 +23,7 @@ Website: <https://streamy-app.pages.dev/> (Indonesian) · Privacy policy: <https
 - **Noise suppression** (optional, off by default) — Settings → Microphone input → Noise suppression: [RNNoise](https://github.com/xiph/rnnoise) removes background noise before the speech chain. Works at every capture rate and channel count. Costs about 1 ms per frame on a phone, adds 30–34 ms of latency, and grows the app by about 5.6 MB (the neural-net model).
 - **Multiple server profiles** (Room) — host, port, stream id / mount, passwords, DJ user and port, per-profile audio settings.
 - **Light / dark theme** — Settings → Display → Theme: Light (default), Dark, or Follow system. Optional keep-screen-on while on air.
-- **Bahasa Indonesia + English UI** — Indonesian (`values-in`) is fully translated, 195/195 translatable strings. The foreground notifications are still English-only.
+- **Bahasa Indonesia + English UI** — Indonesian (`values-in`) is fully translated, 198/198 translatable strings. The foreground notifications are still English-only.
 - **In-app updates from GitHub Releases** — GitHub builds check `update.json` on startup. **Not** in the Google Play build (see below).
 - **Plain-language errors** — auth, stream-in-use, mount-not-found, refused, timeout… each with the raw server text underneath for the station admin.
 - **Robust pipeline** — bounded drop-newest queue (200 frames, about 5 s of audio), single idempotent teardown path per service, setup/shutdown race guards, leak-free sockets/locks. Dropped frames are shown on air.
