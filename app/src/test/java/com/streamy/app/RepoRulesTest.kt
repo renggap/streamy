@@ -23,7 +23,7 @@ class RepoRulesTest {
     private fun src(path: String) = File(module, "src/$path").readText()
     private fun sources(dir: String): List<File> = File(module, "src/$dir").walkTopDown().filter { it.extension == "kt" }.toList()
 
-    /** L23 + L91: CI installs the NDK/CMake the Gradle build asks for. */
+    /** CI must install the NDK/CMake the Gradle build asks for; a mismatch fails the build on CI only. */
     @Test
     fun `ci toolchain versions match build gradle kts`() {
         val ci = File(root, ".github/workflows/android.yml").readText()
@@ -34,14 +34,15 @@ class RepoRulesTest {
         assertWithMessage("CMAKE_VERSION in android.yml").that(ci).contains("CMAKE_VERSION: \"$cmake\"")
     }
 
-    /** L82, L83: LGPL / BSD notices ship in the APK. A missing file is a licence breach. */
+    /** The LGPL (LAME) and BSD-3 (RNNoise) notices must ship in the APK. A missing file is a
+     *  licence breach. */
     @Test
     fun `licence notice resources exist`() {
         val raw = File(module, "src/main/res/raw").list()!!.toSet()
         assertThat(raw).containsAtLeast("lame_notice.txt", "rnnoise_notice.txt")
     }
 
-    /** L89: Play builds never self-update. Play policy. */
+    /** Play builds never self-update (Play policy). */
     @Test
     fun `play build strips self update`() {
         val manifest = src("play/AndroidManifest.xml")
@@ -52,7 +53,7 @@ class RepoRulesTest {
         assertThat(playBlock).contains("IN_APP_UPDATE\", \"false\"")
     }
 
-    /** L88: cleartext HTTP is off for release, on only in the debug overlay. */
+    /** Cleartext HTTP is off for release; on only in the debug overlay (LAN dev servers). */
     @Test
     fun `cleartext http is debug only`() {
         assertThat(src("main/res/xml/network_security_config.xml"))
@@ -62,7 +63,7 @@ class RepoRulesTest {
         assertThat(src("debug/AndroidManifest.xml")).contains("usesCleartextTraffic=\"true\"")
     }
 
-    /** L99: Indonesian is a full translation. Lint already fails the build on a string missing
+    /** Indonesian is a full translation. Lint already fails the build on a string missing
      *  from values-in (MissingTranslation is an Error, measured). It does not flag the reverse:
      *  a stale or misspelled name in values-in that values/ never declared. That is this test. */
     @Test
@@ -75,7 +76,7 @@ class RepoRulesTest {
         assertWithMessage("in values-in but not values").that(id - en).isEmpty()
     }
 
-    /** L94: control bytes make grep treat a .kt file as binary and skip it. Happened once. */
+    /** Control bytes make grep treat a .kt file as binary and skip it. Happened once. */
     @Test
     fun `kotlin sources are greppable`() {
         val bad = Regex("""[\x00-\x08\x0B\x0C\x0E-\x1F]""")
@@ -84,7 +85,8 @@ class RepoRulesTest {
         assertThat(offenders).isEmpty()
     }
 
-    /** L86: title updates go over net/PlainHttp. HttpURLConnection is only the HTTPS updater. */
+    /** HttpURLConnection is only the HTTPS updater; title updates go over a raw socket because
+     *  release forbids cleartext for that stack. */
     @Test
     fun `only the update checker uses http url connection`() {
         val users = File(module, "src/main/java/com/streamy/app/net").walkTopDown()
@@ -93,7 +95,7 @@ class RepoRulesTest {
         assertThat(users).containsExactly("UpdateChecker.kt")
     }
 
-    /** L90: AAC is UI-disabled pending a real DNAS2 re-verification. */
+    /** AAC is UI-disabled pending a re-verification against a real DNAS2. */
     @Test
     fun `aac is disabled at every bitrate chooser call site`() {
         val call = Regex("""(?<!fun )BitrateChooser\(""")
@@ -114,8 +116,8 @@ class RepoRulesTest {
             .that(callSites.filter { !it.second.contains("allowAac = false") }.map { it.first }).isEmpty()
     }
 
-    /** L87: a stream or recording cannot resume after a process kill. Scoped to each
-     *  onStartCommand body: START_NOT_STICKY contains START_STICKY as a substring. */
+    /** A stream or recording cannot resume after a process kill, so services are START_NOT_STICKY.
+     *  Scoped to each onStartCommand body: START_NOT_STICKY contains START_STICKY as a substring. */
     @Test
     fun `services are not sticky`() {
         val services = sources("main/java/com/streamy/app/service")
@@ -131,5 +133,77 @@ class RepoRulesTest {
             assertWithMessage("${f.name} onStartCommand return count").that(Regex("""\breturn\b""").findAll(body).count())
                 .isEqualTo(returns.size)
         }
+    }
+
+    /** applicationId and namespace: the Play listing, the update.json URL check and the JNI
+     *  method signatures all key off these two strings. */
+    @Test
+    fun `app identity is pinned`() {
+        val gradle = File(module, "build.gradle.kts").readText()
+        assertThat(gradle).contains("namespace = \"com.streamy.app\"")
+        assertThat(gradle).contains("applicationId = \"dev.pages.streamy\"")
+    }
+
+    /** The release keystore is gitignored so it can sit in the repo root without being staged. */
+    @Test
+    fun `release keystore is gitignored`() {
+        assertThat(File(root, ".gitignore").readLines().map { it.trim() }).contains("streamy-release.jks")
+    }
+
+    /** Two test gates. JVM live tests read env vars and
+     *  must never learn about local.properties (that file holds the release keystore password
+     *  too). The instrumented test reads BuildConfig.TEST_* (filled from local.properties by the
+     *  debug build type) and must never read the env: a device has no shell to set it. */
+    @Test
+    fun `live tests use env vars and the instrumented test uses build config`() {
+        val jvmLive = sources("test/java/com/streamy/app/net")
+            .filter { it.name.endsWith("LiveTest.kt") || it.name == "ListenProbeTest.kt" }
+        assertWithMessage("expected JVM live tests").that(jvmLive.map { it.name })
+            .containsAtLeast("UvoxClientLiveTest.kt", "ListenProbeTest.kt")
+        jvmLive.forEach { f ->
+            val text = f.readText()
+            assertWithMessage("${f.name} reads STREAMY_* env vars").that(text).contains("System.getenv(\"STREAMY_")
+            assertWithMessage("${f.name} must not read local.properties").that(text).doesNotContain("local.properties")
+        }
+        val instrumented = File(module, "src/androidTest/java/com/streamy/app/IntegrationTest.kt").readText()
+        assertThat(instrumented).contains("BuildConfig.TEST_HOST")
+        assertThat(instrumented).doesNotContain("System.getenv")
+    }
+
+    /** Release is not minified (no mapping.txt). proguard-rules.pro holds the JNI keep rules for
+     *  when that flips; pin both halves so flipping minify without the keeps fails here first. */
+    @Test
+    fun `release is unminified and the jni keep rules are in place`() {
+        val gradle = File(module, "build.gradle.kts").readText()
+        // Bounded by the next build type: the release block has nested `signingConfig { }` braces.
+        val release = gradle.substringAfter("\n        release {").substringBefore("\n        create(\"play\")")
+        assertWithMessage("release block").that(release).contains("isMinifyEnabled = false")
+        assertThat(gradle).doesNotContain("isMinifyEnabled = true")
+        val keeps = File(module, "proguard-rules.pro").readText()
+        assertThat(keeps).contains("native <methods>;")
+        assertThat(keeps).contains("class com.streamy.app.audio.Mp3Encoder")
+    }
+
+    /** UI goes through ServiceController, never sockets. A java.net import in ui/ is a socket in
+     *  the UI; a net/ client import is the same by proxy. UpdateChecker is allowed: HTTPS, no
+     *  stream state. */
+    @Test
+    fun `ui never imports sockets or source clients`() {
+        val banned = Regex("""^import (java\.net\.|com\.streamy\.app\.net\.(?!UpdateChecker))""", RegexOption.MULTILINE)
+        val offenders = sources("main/java/com/streamy/app/ui")
+            .flatMap { f -> banned.findAll(f.readText()).map { "${f.name}: ${it.value.trim()}" } }.toList()
+        assertWithMessage("socket or source-client imports under ui/").that(offenders).isEmpty()
+    }
+
+    /** No hard-coded user-facing strings in Compose screens. Pinned to Text() whose first
+     *  argument is a string literal with no `$`: the shape that renders words to the screen.
+     *  Templates ("$index") are numbers, animation labels and the format placeholders (djlogin,
+     *  /stream) are not Text() calls; none of those are matched. */
+    @Test
+    fun `compose screens have no hard coded text`() {
+        val literal = Regex("""\bText\(\s*"[^"$]*"\s*[,)]""")
+        val offenders = sources("main/java/com/streamy/app/ui")
+            .flatMap { f -> literal.findAll(f.readText()).map { "${f.name}: ${it.value.trim()}" } }.toList()
+        assertWithMessage("Text() with a string literal under ui/").that(offenders).isEmpty()
     }
 }

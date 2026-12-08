@@ -63,4 +63,17 @@ class WireSafetyTest {
         assertThat(out).doesNotContain("\r")
         assertThat(out).doesNotContain("\n")
     }
+
+    /** AGENTS.md "Spaces encode as %20, never +": a '+' aired literally as "Kajian+Pagi" on a
+     *  real DNAS. URLEncoder produces '+'; urlEncode must rewrite it. */
+    @Test
+    fun urlEncode_encodes_space_as_percent_20_not_plus() {
+        assertThat(WireSafety.urlEncode("Kajian Pagi")).isEqualTo("Kajian%20Pagi")
+    }
+
+    /** A literal '+' in the title must survive as %2B, not be confused with a space. */
+    @Test
+    fun urlEncode_escapes_a_literal_plus_sign() {
+        assertThat(WireSafety.urlEncode("a+b")).isEqualTo("a%2Bb")
+    }
 }
