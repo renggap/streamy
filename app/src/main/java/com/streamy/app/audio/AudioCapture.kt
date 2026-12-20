@@ -1,12 +1,15 @@
 package com.streamy.app.audio
 
+import android.annotation.SuppressLint
+import android.content.Context
 import android.media.AudioDeviceInfo
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
-import android.annotation.SuppressLint
 import android.os.Process
 import android.util.Log
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Reads 16-bit PCM from the mic in fixed-size frames, off the main thread.
@@ -24,10 +27,10 @@ import android.util.Log
  * latches [clipped] for the UI.
  *
  * [preset] is the fixed processing chain (high-pass, compressor, limiter); [denoise] adds
- * RNNoise suppression before it. Both run before the buffer leaves [start], so the live
- * encode, any local recording and the level tap all see the same audio. RNNoise adds ~33 ms
- * of latency and ~1 ms per frame on a phone; it expects a healthy level, so it sits after
- * [gain] and before the preset, whose limiter stays last in the chain.
+ * DeepFilterNet suppression before it (with strength controlled by [denoiseStrength]). Both
+ * run before the buffer leaves [start], so the live encode, any local recording and the level
+ * tap all see the same audio. DeepFilterNet adds ~30–34 ms latency and expects a healthy
+ * level, so it sits after [gain] and before the preset, whose limiter stays last in the chain.
  *
  * [preferredDevice] routes capture to a user-chosen input (USB / BT / wired). Must be set
  * BEFORE [AudioRecord.startRecording] — post-start re-routing is OEM-flaky. Caveat: the
@@ -36,6 +39,7 @@ import android.util.Log
  * checked and a failure is warn-logged.
  */
 class AudioCapture(
+    private val context: Context,
     private val sampleRateHz: Int,
     private val mono: Boolean,
     private val frameSamples: Int = 1024,   // ~23ms @44.1k
@@ -44,6 +48,7 @@ class AudioCapture(
     private val source: AudioCaptureSource = AudioCaptureSource.VOICE_RECOGNITION,
     private val preset: ProcessingPreset = ProcessingPreset.SPEECH,
     private val denoise: Boolean = false,
+    denoiseStrength: DenoiseStrength = DenoiseStrength.BALANCED,
 ) {
     private val channelConfig =
         if (mono) AudioFormat.CHANNEL_IN_MONO else AudioFormat.CHANNEL_IN_STEREO
@@ -54,6 +59,17 @@ class AudioCapture(
     /** Linear mic gain (1.0 = unity). Written from UI thread via binder, read on streamy-audio;
      *  @Volatile gives the happens-before for a 32-bit float. */
     @Volatile var gain: Float = initialGain
+
+    /** Live noise suppression toggle and strength. Updated from UI thread via binder and
+     *  applied at frame boundaries on streamy-audio without restarting capture. */
+    @Volatile var denoiseEnabled: Boolean = denoise
+    @Volatile var denoiseStrength: DenoiseStrength = denoiseStrength
+
+    /** Update noise suppression live; takes effect on the next captured frame. */
+    fun setDenoise(enabled: Boolean, strength: DenoiseStrength) {
+        denoiseStrength = strength
+        denoiseEnabled = enabled
+    }
 
     /** The input the system actually opened, for the Settings line ("Built-in mic", a USB interface…). */
     @Volatile var routedDeviceName: String? = null
@@ -87,14 +103,30 @@ class AudioCapture(
         // as data arrives, it does not wait for the buffer to fill), so it is nearly free.
         val bufferMs = 500
         val bufBytes = maxOf(minBuf * 2, frameBytes, sampleRateHz * 2 * (if (mono) 1 else 2) * bufferMs / 1000)
-        val rec = AudioRecord(
-            source.toMediaRecorderSource(),
-            sampleRateHz, channelConfig, AudioFormat.ENCODING_PCM_16BIT, bufBytes
-        )
-        if (rec.state != AudioRecord.STATE_INITIALIZED) {
-            // Release now: stop() never sees an uninitialised record (its stop() would throw).
-            rec.release()
-            throw IllegalStateException("AudioRecord not initialized")
+        // Load the denoiser BEFORE opening AudioRecord when enabled at start: ONNX model init
+        // takes ~150-300 ms and must not stall an already-recording capture buffer. Created here,
+        // not in the constructor: a failed load must not throw from a service's field initialiser.
+        val initialDenoise = denoiseEnabled
+        val initialStrength = denoiseStrength
+        val initialDenoiser = if (initialDenoise) {
+            DeepFilterDenoiser(context, sampleRateHz, if (mono) 1 else 2, frameSamples, initialStrength)
+        } else {
+            null
+        }
+        val rec = try {
+            val r = AudioRecord(
+                source.toMediaRecorderSource(),
+                sampleRateHz, channelConfig, AudioFormat.ENCODING_PCM_16BIT, bufBytes
+            )
+            if (r.state != AudioRecord.STATE_INITIALIZED) {
+                // Release now: stop() never sees an uninitialised record (its stop() would throw).
+                r.release()
+                throw IllegalStateException("AudioRecord not initialized")
+            }
+            r
+        } catch (t: Throwable) {
+            initialDenoiser?.close()
+            throw t
         }
         // setPreferredDevice must precede startRecording; post-start routing is OEM-flaky.
         preferredDevice?.let { dev ->
@@ -103,28 +135,99 @@ class AudioCapture(
             }
         }
         record = rec
-        rec.startRecording()
+        try {
+            rec.startRecording()
+        } catch (t: Throwable) {
+            rec.release()
+            record = null
+            initialDenoiser?.close()
+            throw t
+        }
         // Routing is settled once recording starts; a later change needs a new session anyway.
         routedDeviceName = runCatching { rec.routedDevice?.productName?.toString() }.getOrNull()
         clipped = false
-        // Created here, not in the constructor: a failed load must not throw from a service's
-        // field initialiser, and it belongs to this session like the AudioRecord does.
-        val denoiser = if (denoise) RnnoiseDenoiser(sampleRateHz, if (mono) 1 else 2, frameSamples) else null
         val chain = VoiceChain(preset, sampleRateHz, channels = if (mono) 1 else 2)
+        val channels = if (mono) 1 else 2
+        val appContext = context.applicationContext
+        val pendingDenoiser = AtomicReference<DeepFilterDenoiser?>(null)
+        val loadingDenoiser = AtomicBoolean(false)
+        val loaderClosed = AtomicBoolean(false)
         running = true
         thread = kotlin.concurrent.thread(name = "streamy-audio", isDaemon = true) {
           // The capture loop is a soft real-time task: without this it shares a plain thread's
           // scheduling with the encoder and the UI, and a busy core shows up as dropped frames.
           Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
-          val buf = ShortArray(frameSamples * (if (mono) 1 else 2))
+          val buf = ShortArray(frameSamples * channels)
           var consecutiveErrors = 0
+          var activeDenoiser: DeepFilterDenoiser? = initialDenoiser
+          var appliedStrength: DenoiseStrength? = if (initialDenoiser != null) initialStrength else null
+          var wasDenoising = initialDenoiser != null
           try {
               while (running) {
                   val n = try { rec.read(buf, 0, buf.size) } catch (_: Throwable) { -1 }
                   if (n > 0) {
                       consecutiveErrors = 0
                       applyGain(buf, n)
-                      denoiser?.process(buf, n)
+                      // Absorb any denoiser finished by the background init thread.
+                      pendingDenoiser.getAndSet(null)?.let { ready ->
+                          if (activeDenoiser == null) {
+                              val targetStrength = denoiseStrength
+                              ready.setStrength(targetStrength)
+                              activeDenoiser = ready
+                              appliedStrength = targetStrength
+                              wasDenoising = false
+                          } else {
+                              ready.close()
+                          }
+                      }
+                      val wantDenoise = denoiseEnabled
+                      if (wantDenoise) {
+                          val d = activeDenoiser
+                          if (d != null) {
+                              if (!wasDenoising) {
+                                  d.reset()
+                                  wasDenoising = true
+                              }
+                              val wantStrength = denoiseStrength
+                              if (wantStrength != appliedStrength) {
+                                  d.setStrength(wantStrength)
+                                  appliedStrength = wantStrength
+                              }
+                              d.process(buf, n)
+                          } else if (loadingDenoiser.compareAndSet(false, true)) {
+                              // Load off the audio thread so live capture never drops frames
+                              // during ~150-300 ms ONNX model initialization.
+                              val initStrength = denoiseStrength
+                              kotlin.concurrent.thread(name = "streamy-denoise-init", isDaemon = true) {
+                                  var built: DeepFilterDenoiser? = null
+                                  try {
+                                      if (loaderClosed.get() || !running) return@thread
+                                      built = DeepFilterDenoiser(appContext, sampleRateHz, channels, frameSamples, initStrength)
+                                      if (loaderClosed.get() || !running) {
+                                          built.close()
+                                          built = null
+                                          return@thread
+                                      }
+                                      if (pendingDenoiser.compareAndSet(null, built)) {
+                                          built = null
+                                          // Re-check after publish so a concurrent finally teardown
+                                          // can neither leak nor double-close the instance.
+                                          if (loaderClosed.get()) {
+                                              pendingDenoiser.getAndSet(null)?.close()
+                                          }
+                                      }
+                                  } catch (t: Throwable) {
+                                      Log.e(TAG, "live denoiser init failed", t)
+                                      loadingDenoiser.set(false)
+                                  } finally {
+                                      built?.close()
+                                  }
+                              }
+                          }
+                      } else {
+                          // Keep activeDenoiser warm so toggling back ON is instant.
+                          wasDenoising = false
+                      }
                       chain.process(buf, n)
                       if (chain.clipped) clipped = true
                       if (!onFrame(buf.copyOf(n))) running = false
@@ -143,8 +246,10 @@ class AudioCapture(
               Log.e(TAG, "capture loop aborted", t)
               running = false
           } finally {
-              // Audio thread only: the denoiser is created and used here, so no cross-thread close.
-              denoiser?.close()
+              // Audio thread only after loaderClosed latches: no cross-thread close race.
+              loaderClosed.set(true)
+              pendingDenoiser.getAndSet(null)?.close()
+              activeDenoiser?.close()
           }
         }
     }

@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.ServiceConnection
 import androidx.core.content.ContextCompat
 import com.streamy.app.audio.AudioCaptureSource
+import com.streamy.app.audio.DenoiseStrength
 import com.streamy.app.audio.ProcessingPreset
 
 /**
@@ -17,8 +18,10 @@ data class MicSettings(
     val deviceName: String?,
     val source: AudioCaptureSource,
     val preset: ProcessingPreset,
-    /** RNNoise noise suppression (adds ~33 ms latency). Off by default. */
+    /** DeepFilterNet noise suppression (adds ~30–34 ms latency). Off by default. */
     val denoise: Boolean = false,
+    /** DeepFilterNet attenuation limit when [denoise] is on. */
+    val denoiseStrength: DenoiseStrength = DenoiseStrength.BALANCED,
 ) {
     companion object {
         /** System default input, clean speech source, speech preset: what the services fall back to. */
@@ -42,18 +45,19 @@ object ServiceController {
         val intent = Intent(context, StreamService::class.java).apply {
             action = StreamService.ACTION_START
             putExtra(StreamService.EXTRA_PROFILE_ID, profileId)
-            putMicExtras(mic, StreamService.EXTRA_DEVICE_NAME, StreamService.EXTRA_SOURCE, StreamService.EXTRA_PRESET, StreamService.EXTRA_DENOISE)
+            putMicExtras(mic, StreamService.EXTRA_DEVICE_NAME, StreamService.EXTRA_SOURCE, StreamService.EXTRA_PRESET, StreamService.EXTRA_DENOISE, StreamService.EXTRA_DENOISE_STRENGTH)
             title?.let { putExtra(StreamService.EXTRA_TITLE, it) }
         }
         ContextCompat.startForegroundService(context, intent)
     }
 
     /** The two services declare their own extra names (equal values, kept independent); pass them in. */
-    private fun Intent.putMicExtras(mic: MicSettings, device: String, source: String, preset: String, denoise: String) {
+    private fun Intent.putMicExtras(mic: MicSettings, device: String, source: String, preset: String, denoise: String, denoiseStrength: String) {
         mic.deviceName?.let { putExtra(device, it) }
         putExtra(source, mic.source.name)
         putExtra(preset, mic.preset.name)
         putExtra(denoise, mic.denoise)
+        putExtra(denoiseStrength, mic.denoiseStrength.name)
     }
 
     fun stop(context: Context) {
@@ -88,7 +92,7 @@ object ServiceController {
         val intent = Intent(context, RecordService::class.java).apply {
             action = RecordService.ACTION_START
             putExtra(RecordService.EXTRA_PROFILE_ID, profileId)
-            putMicExtras(mic, RecordService.EXTRA_DEVICE_NAME, RecordService.EXTRA_SOURCE, RecordService.EXTRA_PRESET, RecordService.EXTRA_DENOISE)
+            putMicExtras(mic, RecordService.EXTRA_DEVICE_NAME, RecordService.EXTRA_SOURCE, RecordService.EXTRA_PRESET, RecordService.EXTRA_DENOISE, RecordService.EXTRA_DENOISE_STRENGTH)
         }
         ContextCompat.startForegroundService(context, intent)
     }

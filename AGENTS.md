@@ -13,12 +13,12 @@ under `app/build/test-results/`, never from Gradle's console line.
 
 ## Hard rules
 
-- **LAME is LGPL, RNNoise is BSD-3-Clause.** Vendored under `app/src/main/cpp/`; the notices in
-  `res/raw/` must ship (`RepoRulesTest`). Keep the shared-.so build model.
-- **Native denoise needs two proofs.** `app/scripts/denoise_host/run.sh` proves the DSP (host, x86,
-  `vec_avx.h`); only `:app:assembleDebug` proves the ARM build (`vec_neon.h`, needs
-  `os_support.h`). Run both after touching `cpp/denoise/` or `cpp/rnnoise/`. Every failure so far
-  has been silent: perfect counts, wrong sound.
+- **LAME is LGPL, DeepFilterNet is MIT / Apache-2.0.** LAME is vendored under `app/src/main/cpp/`;
+  DeepFilterNet3 ships via `io.github.kaleyravideo:android-deepfilternet` (Apache-2.0). The notices
+  in `res/raw/` must ship (`RepoRulesTest`). Keep the shared-.so build model.
+- **Native denoise needs two proofs.** `app/scripts/denoise_host/run.sh` proves the C rate-bridge
+  DSP (host); `:app:assembleDebug` proves the Android JNI/NDK build and links `libdf.so`. Run both
+  after touching `cpp/denoise/`. Every failure so far has been silent: perfect counts, wrong sound.
 - **Protocol behaviour is live-verified** against real servers; golden vectors in `UvoxXteaTest`.
   If a change is unavoidable, update the vectors deliberately, never to make a test pass.
 - **DJ port chain is live-derived**: v1 on `djPort + 1`, then Ultravox on `djPort`, then

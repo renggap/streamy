@@ -133,6 +133,11 @@ class AudioPipeline(
     /** Mic gain passthrough (software gain lives on [AudioCapture]). */
     fun setGain(g: Float) { capture.gain = g }
 
+    /** Live noise suppression passthrough (applied at frame boundaries on [AudioCapture]). */
+    fun setDenoise(enabled: Boolean, strength: DenoiseStrength) {
+        capture.setDenoise(enabled, strength)
+    }
+
     /**
      * Stop+join capture FIRST so the audio thread can't call encode() while we flush. The
      * encoder's trailing frames go to the record sink (a direct-MP3 file needs them); they are

@@ -15,11 +15,13 @@ import android.os.Binder
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.streamy.app.MainActivity
 import com.streamy.app.audio.AudioCapture
 import com.streamy.app.audio.AudioCaptureSource
+import com.streamy.app.audio.DenoiseStrength
 import com.streamy.app.audio.AudioPipeline
 import com.streamy.app.audio.Encoder
 import com.streamy.app.audio.EncoderFactory
@@ -47,8 +49,10 @@ import com.streamy.app.net.UvoxClient
 import com.streamy.app.storage.RecordingStorage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -81,6 +85,11 @@ class StreamService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val _state = MutableStateFlow<StreamState>(StreamState.Idle)
     val state: StateFlow<StreamState> = _state.asStateFlow()
+
+    // Transfer rate + total streamed bytes for the active session (~1 Hz ticker).
+    private val _stats = MutableStateFlow(StreamStats())
+    val stats: StateFlow<StreamStats> = _stats.asStateFlow()
+    private var statsJob: Job? = null
 
     // One LevelFeed instance: passed into AudioPipeline (push side, audio thread) AND
     // exposed here as levels (pull side, UI). Single instance — not two.
@@ -169,6 +178,7 @@ class StreamService : Service() {
                         AudioCaptureSource.parse(intent.getStringExtra(EXTRA_SOURCE)),
                         ProcessingPreset.parse(intent.getStringExtra(EXTRA_PRESET)),
                         intent.getBooleanExtra(EXTRA_DENOISE, false),
+                        DenoiseStrength.parse(intent.getStringExtra(EXTRA_DENOISE_STRENGTH)),
                     )
                 }
             }
@@ -198,6 +208,7 @@ class StreamService : Service() {
         captureSource: AudioCaptureSource,
         preset: ProcessingPreset,
         denoise: Boolean,
+        denoiseStrength: DenoiseStrength,
     ) {
         // Fresh start: clear any prior shutdown so a subsequent teardown actually runs
         // (matters when the bound service instance is reused across Stop -> Start).
@@ -328,6 +339,7 @@ class StreamService : Service() {
                     )
                     transport = t
                     val cap = AudioCapture(
+                        context = applicationContext,
                         sampleRateHz = cfg.sampleRateHz,
                         mono = cfg.mono,
                         initialGain = micGain,
@@ -335,6 +347,7 @@ class StreamService : Service() {
                         source = AudioCaptureSource.resolveFor(this@StreamService, captureSource),
                         preset = preset,
                         denoise = denoise,
+                        denoiseStrength = denoiseStrength,
                     )
                     val p = AudioPipeline(
                         capture = cap,
@@ -354,6 +367,22 @@ class StreamService : Service() {
                     pipeline = p
                     acquireLocks()
                     t.start()
+                    _stats.value = StreamStats()
+                    statsJob = scope.launch {
+                        var prevBytes = t.bytesSent
+                        var prevMs = SystemClock.elapsedRealtime()
+                        while (!shuttingDown) {
+                            delay(STATS_TICK_MS)
+                            if (shuttingDown) break
+                            val nowBytes = t.bytesSent
+                            val nowMs = SystemClock.elapsedRealtime()
+                            val dtMs = (nowMs - prevMs).coerceAtLeast(1L)
+                            val speed = ((nowBytes - prevBytes).coerceAtLeast(0L) * 1_000L) / dtMs
+                            prevBytes = nowBytes
+                            prevMs = nowMs
+                            _stats.value = StreamStats(bytesPerSec = speed, totalBytes = nowBytes)
+                        }
+                    }
                     p.start()
                     _routedInput.value = cap.routedDeviceName
                 }
@@ -368,6 +397,11 @@ class StreamService : Service() {
     fun setMicGain(g: Float) {
         micGain = g
         pipeline?.setGain(g)
+    }
+
+    /** Toggle DeepFilterNet or change its strength live while streaming. */
+    fun setDenoise(enabled: Boolean, strength: DenoiseStrength) {
+        pipeline?.setDenoise(enabled, strength)
     }
 
     // ---- Local MP3 recording ----
@@ -557,6 +591,9 @@ class StreamService : Service() {
      *  locks, or stopping the foreground notification — used by [stopAndShutdown] and to recycle
      *  a prior session when a fresh [startWithProfile] arrives (double ACTION_START guard). */
     private fun closeOrphans() {
+        statsJob?.cancel()
+        statsJob = null
+        _stats.value = StreamStats()
         for (step in listOf(
             { try { pipeline?.stop() } catch (e: Throwable) { Log.e(TAG, "pipeline.stop", e) } },
             { try { transport?.stop() } catch (e: Throwable) { Log.e(TAG, "transport.stop", e) } },
@@ -649,9 +686,13 @@ class StreamService : Service() {
         const val EXTRA_SOURCE = "com.streamy.app.extra.SOURCE"
         const val EXTRA_PRESET = "com.streamy.app.extra.PRESET"
         const val EXTRA_DENOISE = "com.streamy.app.extra.DENOISE"
+        const val EXTRA_DENOISE_STRENGTH = "com.streamy.app.extra.DENOISE_STRENGTH"
         const val NOTIF_ID = 0x5bee7
 
         /** Minimum interval between Backpressure-driven Live emissions (≈4 Hz). */
         const val DROP_UI_THROTTLE_MS = 250L
+
+        /** Interval between transfer speed / quota updates while broadcasting. */
+        const val STATS_TICK_MS = 1_000L
     }
 }

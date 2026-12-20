@@ -19,6 +19,7 @@ import com.streamy.app.MainActivity
 import com.streamy.app.R
 import com.streamy.app.audio.AudioCapture
 import com.streamy.app.audio.AudioCaptureSource
+import com.streamy.app.audio.DenoiseStrength
 import com.streamy.app.audio.AudioPipeline
 import com.streamy.app.audio.Encoder
 import com.streamy.app.audio.EncoderFactory
@@ -110,6 +111,7 @@ class RecordService : Service() {
                         AudioCaptureSource.parse(intent.getStringExtra(EXTRA_SOURCE)),
                         ProcessingPreset.parse(intent.getStringExtra(EXTRA_PRESET)),
                         intent.getBooleanExtra(EXTRA_DENOISE, false),
+                        DenoiseStrength.parse(intent.getStringExtra(EXTRA_DENOISE_STRENGTH)),
                     )
                 }
             }
@@ -124,6 +126,7 @@ class RecordService : Service() {
         captureSource: AudioCaptureSource,
         preset: ProcessingPreset,
         denoise: Boolean,
+        denoiseStrength: DenoiseStrength,
     ) {
         synchronized(this) { shuttingDown = false }
         scope.launch {
@@ -170,6 +173,7 @@ class RecordService : Service() {
                     _state.value = RecordState.Recording(target.displayPath)
                     val p = AudioPipeline(
                         capture = AudioCapture(
+                            context = applicationContext,
                             sampleRateHz = cfg.sampleRateHz,
                             mono = cfg.mono,
                             initialGain = micGain,
@@ -177,6 +181,7 @@ class RecordService : Service() {
                             source = AudioCaptureSource.resolveFor(this@RecordService, captureSource),
                             preset = preset,
                             denoise = denoise,
+                            denoiseStrength = denoiseStrength,
                         ),
                         encoder = enc,
                         transport = null,
@@ -212,6 +217,11 @@ class RecordService : Service() {
     fun setMicGain(g: Float) {
         micGain = g
         pipeline?.setGain(g)
+    }
+
+    /** Toggle DeepFilterNet or change its strength live while recording. */
+    fun setDenoise(enabled: Boolean, strength: DenoiseStrength) {
+        pipeline?.setDenoise(enabled, strength)
     }
 
     /** Terminal failure: show [reason] and tear down, keeping the Error. No-op after teardown. */
@@ -330,6 +340,7 @@ class RecordService : Service() {
         const val EXTRA_SOURCE = "com.streamy.app.extra.SOURCE"
         const val EXTRA_PRESET = "com.streamy.app.extra.PRESET"
         const val EXTRA_DENOISE = "com.streamy.app.extra.DENOISE"
+        const val EXTRA_DENOISE_STRENGTH = "com.streamy.app.extra.DENOISE_STRENGTH"
         const val NOTIF_ID = 0x5bee8
     }
 }

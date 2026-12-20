@@ -8,10 +8,12 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.streamy.app.R
 
 /*
  * JokoUI (jokoui.web.id, MIT) design language, ported to Compose for Streamy.
@@ -160,6 +162,8 @@ private val StreamyLightColors = lightColorScheme(
 object StreamyType {
     val Mono = FontFamily.Monospace
     val Sans = FontFamily.SansSerif
+    // Unique rounded geometric broadcast display font (Righteous, SIL OFL 1.1) for the wordmark.
+    val Brand = FontFamily(Font(R.font.righteous, FontWeight.Normal))
 }
 
 private val StreamyTypography = Typography(

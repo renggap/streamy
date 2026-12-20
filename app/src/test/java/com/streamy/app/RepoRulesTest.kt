@@ -34,12 +34,12 @@ class RepoRulesTest {
         assertWithMessage("CMAKE_VERSION in android.yml").that(ci).contains("CMAKE_VERSION: \"$cmake\"")
     }
 
-    /** The LGPL (LAME) and BSD-3 (RNNoise) notices must ship in the APK. A missing file is a
-     *  licence breach. */
+    /** The LGPL (LAME) and MIT/Apache-2.0 (DeepFilterNet) notices must ship in the APK.
+     *  A missing file is a licence breach. */
     @Test
     fun `licence notice resources exist`() {
         val raw = File(module, "src/main/res/raw").list()!!.toSet()
-        assertThat(raw).containsAtLeast("lame_notice.txt", "rnnoise_notice.txt")
+        assertThat(raw).containsAtLeast("lame_notice.txt", "deepfilternet_notice.txt")
     }
 
     /** Play builds never self-update (Play policy). */
@@ -182,6 +182,8 @@ class RepoRulesTest {
         val keeps = File(module, "proguard-rules.pro").readText()
         assertThat(keeps).contains("native <methods>;")
         assertThat(keeps).contains("class com.streamy.app.audio.Mp3Encoder")
+        assertThat(keeps).contains("class com.streamy.app.audio.DeepFilterDenoiser")
+        assertThat(keeps).contains("class com.rikorose.deepfilternet.NativeDeepFilterNet")
     }
 
     /** UI goes through ServiceController, never sockets. A java.net import in ui/ is a socket in

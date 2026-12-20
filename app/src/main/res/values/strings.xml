@@ -22,6 +22,8 @@
     <string name="action_clear">Clear</string>
     <string name="action_back">Back</string>
     <string name="action_open_settings">Settings</string>
+    <string name="action_expand">Expand</string>
+    <string name="action_collapse">Collapse</string>
 
     <!-- In-app update (GitHub Releases) -->
     <string name="update_dialog_title">Update available</string>
@@ -51,7 +53,6 @@
     <string name="badge_tapping_stream">Tapping stream</string>
 
     <!-- Home -->
-    <string name="home_eyebrow">On-air console</string>
     <string name="home_tagline">Broadcast live speech to your SHOUTcast or Icecast server.</string>
     <string name="home_section_broadcast">Broadcast</string>
     <string name="home_section_signal">Signal</string>
@@ -72,8 +73,10 @@
     <string name="home_manage_profiles">Manage profiles</string>
     <string name="home_select_profile_first">Select a profile first</string>
     <string name="home_select_profile_body">Codec, bitrate, sample rate, and channels tune the selected server profile. Add or pick one to start broadcasting.</string>
-    <string name="home_now_playing">Now playing</string>
+    <string name="home_now_playing">Title</string>
     <string name="home_now_playing_placeholder">Artist - Track</string>
+    <string name="home_stat_speed">Upload speed</string>
+    <string name="home_stat_quota">Total streamed</string>
     <string name="home_mic_volume">Mic volume</string>
     <string name="home_mic_volume_value">%1$d%%</string>
     <plurals name="home_dropped_frames">
@@ -100,6 +103,12 @@
     <string name="vu_cd_no_signal">Input level: no signal</string>
     <string name="vu_clip">CLIP</string>
     <string name="vu_cd_clip">Level too high, the limiter is cutting it down</string>
+    <string name="vu_status_no_signal">No signal</string>
+    <string name="vu_status_silence">Silent</string>
+    <string name="vu_status_quiet">Too quiet</string>
+    <string name="vu_status_good">Good for broadcast</string>
+    <string name="vu_status_loud">Loud</string>
+    <string name="vu_status_clip">Clipping</string>
 
     <!-- Audio chooser -->
     <string name="chooser_codec">Codec</string>
@@ -168,23 +177,27 @@
     <string name="settings_group_about">About</string>
     <string name="settings_about_body">Broadcast console for SHOUTcast v2 and Icecast servers.</string>
     <string name="settings_version">Version %1$s</string>
-    <string name="settings_group_input">Microphone input</string>
-    <string name="settings_input_label">Microphone</string>
-    <string name="settings_system_default">System default</string>
-    <string name="settings_input_hint">The selected mic applies the next time you start. It is matched by name each session, so unplugging or rebooting is safe.</string>
-    <string name="settings_source_label">Capture source</string>
+    <string name="settings_group_input">Microphone</string>
+    <string name="settings_active_input_label">Active input</string>
+    <string name="settings_active_input_standby_label">Selected (active when live)</string>
+    <string name="settings_input_label">Microphone device</string>
+    <string name="settings_system_default">Auto (system default)</string>
+    <string name="settings_input_hint">Choose which mic to broadcast from. Changes apply on next start.</string>
+    <string name="settings_advanced_audio_title">Advanced · Audio mode</string>
+    <string name="settings_source_label">Android audio mode</string>
     <string name="settings_source_voice_recognition">Clean speech (recommended)</string>
-    <string name="settings_source_mic">Standard microphone</string>
-    <string name="settings_source_unprocessed">Unprocessed (raw)</string>
+    <string name="settings_source_mic">Standard (Android default)</string>
+    <string name="settings_source_unprocessed">Raw / Unprocessed</string>
     <string name="settings_source_unprocessed_unsupported">Not available on this device</string>
-    <string name="settings_source_voice_communication">Voice call (noise suppression)</string>
-    <string name="settings_preset_label">Processing</string>
-    <string name="settings_preset_speech">Speech (recommended)</string>
-    <string name="settings_preset_raw">Off (limiter only)</string>
+    <string name="settings_source_voice_communication">Voice call</string>
+    <string name="settings_source_hint">Controls how Android captures the mic before Streamy processes it. Keep Clean speech unless your mic is too quiet or incompatible.</string>
     <string name="settings_denoise">Noise suppression</string>
-    <string name="settings_denoise_hint">Remove background noise with RNNoise. Adds a little delay.</string>
-    <string name="settings_mic_applies_next_start">Source and processing apply the next time you start.</string>
-    <string name="settings_active_input">Active input: %1$s</string>
+    <string name="settings_denoise_hint">Clean background noise</string>
+    <string name="settings_denoise_strength_label">Suppression strength</string>
+    <string name="settings_denoise_strength_mild">Mild (15 dB)</string>
+    <string name="settings_denoise_strength_balanced">Balanced (25 dB, recommended)</string>
+    <string name="settings_denoise_strength_strong">Strong (40 dB)</string>
+    <string name="settings_denoise_strength_maximum">Maximum (100 dB)</string>
     <string name="settings_group_display">Display</string>
     <string name="settings_theme">Theme</string>
     <string name="settings_theme_light">Light</string>
@@ -193,8 +206,12 @@
     <string name="settings_keep_screen_on">Keep screen on while live</string>
     <string name="settings_keep_screen_on_hint">The screen stays awake only while you are on air.</string>
     <string name="settings_group_legal">Legal</string>
+    <string name="settings_legal_lame_title">LAME 4.0</string>
+    <string name="settings_legal_lame_license">LGPL v2.1 license</string>
+    <string name="settings_legal_deepfilternet_title">DeepFilterNet3</string>
+    <string name="settings_legal_deepfilternet_license">MIT / Apache-2.0 license</string>
     <string name="settings_lame_unavailable">LAME notice unavailable.</string>
-    <string name="settings_rnnoise_unavailable">RNNoise notice unavailable.</string>
+    <string name="settings_deepfilternet_unavailable">DeepFilterNet notice unavailable.</string>
     <string name="settings_cleartext_note">Cleartext HTTP is enabled in debug builds for LAN dev servers. Release builds restrict HTTP clients to TLS; the raw-socket source protocol (SHOUTcast/Ultravox/Icecast) is unaffected.</string>
     <string name="settings_group_data">Data</string>
     <plurals name="settings_profiles_stored">

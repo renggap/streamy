@@ -39,6 +39,7 @@ class StreamTransport(
     // Atomic: [enqueue] is called from the audio capture thread AND from
     // AudioPipeline.stop()'s flush path (service scope) after capture exits.
     private val drops = AtomicLong(0)
+    private val sentBytes = AtomicLong(0)
 
     @Volatile private var stopped = false
     private var job: Job? = null
@@ -49,6 +50,9 @@ class StreamTransport(
 
     /** Total frames dropped since [start] (drop-newest policy). Monotonic; safe to poll. */
     val droppedFrames: Long get() = drops.get()
+
+    /** Total encoded payload bytes successfully handed to [send] since [start]. Safe to poll. */
+    val bytesSent: Long get() = sentBytes.get()
 
     /** Frames dropped while Live in the current session (excludes reconnect-window drops). */
     val sessionDroppedFrames: Long get() = (drops.get() - sessionDropBaseline).coerceAtLeast(0L)
@@ -102,6 +106,7 @@ class StreamTransport(
                     for (f in queue) {
                         if (stopped) break
                         send(f)
+                        sentBytes.addAndGet(f.size.toLong())
                     }
                     // for-loop ended: either stop() closed the channel, or producer side closed it.
                     if (stopped) break

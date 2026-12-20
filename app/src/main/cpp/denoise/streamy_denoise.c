@@ -1,24 +1,21 @@
-// streamy_denoise.c — rate-bridging noise suppressor built on RNNoise.
+// streamy_denoise.c — rate-bridging frame adapter for DeepFilterNet.
 //
-// RNNoise is fixed at 48 kHz, 480-sample (10 ms) frames, mono, and takes floats in
-// full int16 scale (±32768, NOT normalised: a ±1 input is ~90 dB under its silence
-// gate, so the network is skipped and the output equals the input — the "enabled
-// but does nothing" failure mode).
-// Streamy captures at the profile rate (16 / 22.05 / 44.1 / 48 kHz), so this module
-// resamples each channel to 48 kHz, denoises, and resamples back.
+// DeepFilterNet is fixed at 48 kHz, 480-sample (10 ms) frames, mono, 16-bit PCM.
+// Streamy captures at the profile rate (16 / 22.05 / 44.1 / 48 kHz), mono or stereo,
+// so this module resamples each channel to 48 kHz, hands each 480-sample int16 frame to
+// a callback (the Kotlin/JNI bridge invokes DeepFilterNet's libdf.so), and resamples back.
 //
 // Pure C, no JNI and no Android headers, so a host test compiles this exact file.
 //
 // Signal path per channel:
-//   in-rate shorts -> up-resample (rational windowed-sinc) -> 480-sample frames
-//   -> rnnoise_process_frame -> down-resample -> out shorts (in place).
+//   in-rate shorts -> up-resample (rational windowed-sinc) -> 480-sample int16 frames
+//   -> frame_fn (DeepFilterNet) -> down-resample -> out shorts (in place).
 //
 // Streaming contract: every call returns exactly as many samples as it is given.
-// Output lags input by a fixed latency, independent of block size, 30 ms at 48 kHz to
-// 34 ms at 16 kHz with the network on: RNNoise's own two frames (20 ms), the resamplers'
-// group delay (1 ms), the 480-sample framing carry and the FIFO prime (see create), each
-// worth more ms at a lower rate. Measured with an impulse through the whole path.
-// The first calls emit the prime as silence. The tail is never flushed: live mic.
+// Output lags input by a fixed latency, independent of block size: the resamplers'
+// group delay (~1 ms), the 480-sample framing carry and the FIFO prime (see create),
+// plus DeepFilterNet's own internal lookahead/latency. The first calls emit the prime
+// as silence. The tail is never flushed: live mic.
 
 #include "streamy_denoise.h"
 
@@ -26,10 +23,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "rnnoise.h"
-
-#define RNN_RATE 48000
-#define RNN_FRAME 480
+#define DF_RATE 48000
+#define DF_FRAME 480
 #define TAPS 96                // input samples in the window of each output sample
 #define KAISER_BETA 6.0f        // ~ -60 dB stopband, enough for 16-bit speech
 
@@ -134,17 +129,13 @@ static int resample(Resampler *r, const float *in, int n_in, float *out, int out
 }
 
 typedef struct {
-    DenoiseState *st;
     Resampler up, down;
     float *pcm_f, *buf48, *out48;
     int acc_pos;
-    float acc[RNN_FRAME];
-    // Test seam: 1 = skip rnnoise_process_frame. Lets the host test measure the resamplers
-    // alone, which nothing else can isolate (RNNoise's gain depends on the content).
-    int bypass_rnn;
+    float acc[DF_FRAME];
     // FIFO of finished output, primed with `latency` zeros so that every call finds
-    // its `frames` samples. RNNoise hands output over in 480-sample bursts while each
-    // call consumes `frames`; without the prime a call that came up short would have
+    // its `frames` samples. Frame processing hands output over in 480-sample bursts while
+    // each call consumes `frames`; without the prime a call that came up short would have
     // to emit zeros, a periodic audible gap (32 samples every 15 calls at 48 kHz/1024).
     float *fifo;
     int fifo_len, latency;
@@ -155,48 +146,44 @@ struct StreamyDenoise {
     Channel ch[2];
 };
 
-// int16 conversion clamps: RNNoise's output can exceed its input range, and an
+// int16 conversion clamps: filter/resampler output can exceed int16 range, and an
 // out-of-range float->int conversion is undefined behaviour.
 static short to_pcm(float x) {
     return (short) (x > 32767.f ? 32767 : x < -32768.f ? -32768 : lrintf(x));
 }
 
-StreamyDenoise *streamy_denoise_create(int in_rate, int channels, int frame_samples, int bypass_rnn) {
+StreamyDenoise *streamy_denoise_create(int in_rate, int channels, int frame_samples) {
     if (in_rate <= 0 || channels < 1 || channels > 2 || frame_samples <= 0) return NULL;
     StreamyDenoise *d = (StreamyDenoise *) calloc(1, sizeof(StreamyDenoise));
     if (!d) return NULL;
     d->channels = channels;
     d->frame_samples = frame_samples;
-    // Per call at most ceil(frames*48000/rate)+1 samples reach RNNoise and, with the
-    // carry from the previous call, at most cap48 + RNN_FRAME leave it. The
+    // Per call at most ceil(frames*48000/rate)+1 samples reach the framing buffer and, with
+    // the carry from the previous call, at most cap48 + DF_FRAME leave it. The
     // down-resampler never adds samples, so that is also the output bound.
-    d->cap48 = (int) (((long long) frame_samples * RNN_RATE + in_rate - 1) / in_rate) + 1;
-    d->cap_out = d->cap48 + RNN_FRAME;
+    d->cap48 = (int) (((long long) frame_samples * DF_RATE + in_rate - 1) / in_rate) + 1;
+    d->cap_out = d->cap48 + DF_FRAME;
     for (int c = 0; c < channels; c++) {
         Channel *k = &d->ch[c];
-        k->bypass_rnn = bypass_rnn;
-        k->st = rnnoise_create(NULL);
-        resampler_init(&k->up, in_rate, RNN_RATE);
-        resampler_init(&k->down, RNN_RATE, in_rate);
+        resampler_init(&k->up, in_rate, DF_RATE);
+        resampler_init(&k->down, DF_RATE, in_rate);
         k->pcm_f = (float *) calloc(frame_samples, sizeof(float));
         k->buf48 = (float *) calloc(d->cap48, sizeof(float));
         k->out48 = (float *) calloc(d->cap_out, sizeof(float));
         // FIFO prime, in in-rate samples. It has to cover only the SAMPLE-COUNT deficit, not
         // the content delay: a resampler releases output m as soon as its window is complete
-        // and rnnoise_process_frame is 480-in/480-out, so content lagging (the filters' group
-        // delay plus RNNoise's two-frame look-behind) never holds samples back.
+        // and frame_fn is 480-in/480-out, so content lagging (the filters' group delay plus
+        // the model's look-behind) never holds samples back.
         // After N calls with any mix of block sizes totalling S samples, the pipeline has
         // emitted floor(floor(floor(S*up/down)/480)*480*down/up): three floors, losing <1,
         // <480 and <1 samples at 48 kHz. So the fill never drops more than 481*in_rate/48000
         // in-rate samples below its prime, for ANY block sequence. Measured over every block
         // size 1..2048 at 48 kHz and 44.1 kHz: worst deficit 479 and 440, both at one-sample
-        // blocks (16 kHz and 22.05 kHz by the same proof). (+1: integer margin.) The prime
-        // is pure added silence on top of the pipeline's own content delay; an earlier
-        // formula that also counted RNNoise's two frames cost 22 ms of it per rate.
-        k->latency = 481 * in_rate / RNN_RATE + 1;
+        // blocks (16 kHz and 22.05 kHz by the same proof). (+1: integer margin.)
+        k->latency = 481 * in_rate / DF_RATE + 1;
         k->fifo = (float *) calloc(k->latency + d->cap_out, sizeof(float));
         k->fifo_len = k->latency;
-        if (!k->st || !k->pcm_f || !k->buf48 || !k->out48 || !k->fifo) { streamy_denoise_destroy(d); return NULL; }
+        if (!k->pcm_f || !k->buf48 || !k->out48 || !k->fifo) { streamy_denoise_destroy(d); return NULL; }
     }
     return d;
 }
@@ -204,7 +191,6 @@ StreamyDenoise *streamy_denoise_create(int in_rate, int channels, int frame_samp
 void streamy_denoise_destroy(StreamyDenoise *d) {
     if (!d) return;
     for (int c = 0; c < 2; c++) {
-        rnnoise_destroy(d->ch[c].st);
         resampler_free(&d->ch[c].up);
         resampler_free(&d->ch[c].down);
         free(d->ch[c].pcm_f); free(d->ch[c].buf48); free(d->ch[c].out48); free(d->ch[c].fifo);
@@ -212,12 +198,31 @@ void streamy_denoise_destroy(StreamyDenoise *d) {
     free(d);
 }
 
+void streamy_denoise_reset(StreamyDenoise *d) {
+    if (!d) return;
+    for (int c = 0; c < d->channels; c++) {
+        Channel *k = &d->ch[c];
+        if (k->up.hist) memset(k->up.hist, 0, sizeof(float) * TAPS);
+        k->up.m = 0;
+        k->up.inputs = 0;
+        if (k->down.hist) memset(k->down.hist, 0, sizeof(float) * TAPS);
+        k->down.m = 0;
+        k->down.inputs = 0;
+        k->acc_pos = 0;
+        memset(k->acc, 0, sizeof(k->acc));
+        memset(k->fifo, 0, sizeof(float) * k->latency);
+        k->fifo_len = k->latency;
+    }
+}
+
 // In place on n interleaved shorts (n = samples_per_channel * channels). Returns 0,
-// or -1 on bad arguments / a buffer overrun.
-int streamy_denoise_process(StreamyDenoise *d, short *pcm, int n) {
+// or -1 on bad arguments / callback error / buffer overrun.
+int streamy_denoise_process(StreamyDenoise *d, short *pcm, int n, StreamyDenoiseFrameFn frame_fn, void *ctx) {
+    if (!d || !pcm) return -1;
     const int chs = d->channels;
     if (n <= 0 || n % chs != 0 || n / chs > d->frame_samples) return -1;
     const int frames = n / chs;
+    short frame_pcm[DF_FRAME];
     for (int c = 0; c < chs; c++) {
         Channel *k = &d->ch[c];
         for (int i = 0; i < frames; i++) k->pcm_f[i] = (float) pcm[i * chs + c];
@@ -225,13 +230,18 @@ int streamy_denoise_process(StreamyDenoise *d, short *pcm, int n) {
         if (n48 < 0) return -1;
         // 480-sample framing with a carry across calls.
         int pos = 0, produced48 = 0;
-        while (n48 - pos >= RNN_FRAME - k->acc_pos) {
-            memcpy(k->acc + k->acc_pos, k->buf48 + pos, sizeof(float) * (RNN_FRAME - k->acc_pos));
-            pos += RNN_FRAME - k->acc_pos;
+        while (n48 - pos >= DF_FRAME - k->acc_pos) {
+            memcpy(k->acc + k->acc_pos, k->buf48 + pos, sizeof(float) * (DF_FRAME - k->acc_pos));
+            pos += DF_FRAME - k->acc_pos;
             k->acc_pos = 0;
-            if (!k->bypass_rnn) rnnoise_process_frame(k->st, k->out48 + produced48, k->acc);
-            else memcpy(k->out48 + produced48, k->acc, sizeof(float) * RNN_FRAME);
-            produced48 += RNN_FRAME;
+            if (frame_fn) {
+                for (int i = 0; i < DF_FRAME; i++) frame_pcm[i] = to_pcm(k->acc[i]);
+                if (frame_fn(ctx, c, frame_pcm) != 0) return -1;
+                for (int i = 0; i < DF_FRAME; i++) k->out48[produced48 + i] = (float) frame_pcm[i];
+            } else {
+                memcpy(k->out48 + produced48, k->acc, sizeof(float) * DF_FRAME);
+            }
+            produced48 += DF_FRAME;
         }
         memcpy(k->acc + k->acc_pos, k->buf48 + pos, sizeof(float) * (n48 - pos));
         k->acc_pos += n48 - pos;

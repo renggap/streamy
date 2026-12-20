@@ -1,47 +1,56 @@
 package com.streamy.app.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExposedDropdownMenuBox
-import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.streamy.app.R
 import com.streamy.app.audio.AudioCaptureSource
-import com.streamy.app.audio.ProcessingPreset
 import com.streamy.app.data.ThemeMode
 
 /*
@@ -57,7 +66,6 @@ import com.streamy.app.data.ThemeMode
  * Cleartext policy is now split per build type: debug overlay allows it, release is
  * TLS-only for HTTP clients (see network_security_config.xml). This copy documents that.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     vm: StreamyViewModel,
@@ -75,7 +83,9 @@ fun SettingsScreen(
         else inputDevices.firstOrNull { it.name == selectedDevice }?.label ?: selectedDevice
     var deviceExpanded by remember { mutableStateOf(false) }
     var sourceExpanded by remember { mutableStateOf(false) }
-    var presetExpanded by remember { mutableStateOf(false) }
+    var advancedAudioExpanded by rememberSaveable { mutableStateOf(false) }
+    var lameExpanded by rememberSaveable { mutableStateOf(false) }
+    var deepFilterExpanded by rememberSaveable { mutableStateOf(false) }
     val routedInput by vm.routedInput.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { vm.refreshInputDevices() }
     var pendingClear by remember { mutableStateOf(false) }
@@ -95,9 +105,9 @@ fun SettingsScreen(
             context.resources.openRawResource(R.raw.lame_notice).bufferedReader().use { it.readText() }
         }.getOrNull()
     }
-    val rnnoiseNotice by produceState<String?>(initialValue = "") {
+    val deepFilterNotice by produceState<String?>(initialValue = "") {
         value = runCatching {
-            context.resources.openRawResource(R.raw.rnnoise_notice).bufferedReader().use { it.readText() }
+            context.resources.openRawResource(R.raw.deepfilternet_notice).bufferedReader().use { it.readText() }
         }.getOrNull()
     }
 
@@ -117,8 +127,12 @@ fun SettingsScreen(
         FieldGroup(stringResource(R.string.settings_group_about)) {
             Text(
                 stringResource(R.string.brand_name),
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.SemiBold,
+                style = MaterialTheme.typography.headlineSmall.copy(
+                    fontFamily = StreamyType.Brand,
+                    fontWeight = FontWeight.Normal,
+                    fontSize = 26.sp,
+                    letterSpacing = 0.5.sp,
+                ),
                 color = MaterialTheme.colorScheme.onSurface,
             )
             Text(
@@ -134,6 +148,11 @@ fun SettingsScreen(
         }
 
         FieldGroup(stringResource(R.string.settings_group_input)) {
+            ActiveInputCard(
+                routedInput = routedInput?.takeIf { it.isNotBlank() },
+                fallbackLabel = selectedDeviceLabel,
+            )
+
             SettingDropdown(
                 label = stringResource(R.string.settings_input_label),
                 value = selectedDeviceLabel,
@@ -158,114 +177,102 @@ fun SettingsScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
-            // Labels are resolved here, not in the ViewModel: they are static presentation of
-            // an enum, not state. UNPROCESSED stays visible but disabled when the device lacks
-            // it, with the reason inline, so the option does not silently vanish.
+            // Android's AudioSource stays tucked under Advanced so everyday users only see one
+            // dropdown (the microphone device). UNPROCESSED stays visible but disabled when the
+            // device lacks it, with the reason inline.
             val unprocessedSupported = vm.unprocessedSupported
-            SettingDropdown(
-                label = stringResource(R.string.settings_source_label),
-                value = stringResource(
-                    when (mic.source) {
-                        AudioCaptureSource.VOICE_RECOGNITION -> R.string.settings_source_voice_recognition
-                        AudioCaptureSource.MIC -> R.string.settings_source_mic
-                        AudioCaptureSource.UNPROCESSED -> R.string.settings_source_unprocessed
-                        AudioCaptureSource.VOICE_COMMUNICATION -> R.string.settings_source_voice_communication
-                    }
-                ),
-                expanded = sourceExpanded,
-                onExpandedChange = { sourceExpanded = it },
-                onDismiss = { sourceExpanded = false },
-            ) {
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.settings_source_voice_recognition), style = MaterialTheme.typography.bodyMedium) },
-                    onClick = { vm.setCaptureSource(AudioCaptureSource.VOICE_RECOGNITION); sourceExpanded = false },
-                )
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.settings_source_mic), style = MaterialTheme.typography.bodyMedium) },
-                    onClick = { vm.setCaptureSource(AudioCaptureSource.MIC); sourceExpanded = false },
-                )
-                DropdownMenuItem(
-                    text = {
-                        Column {
-                            Text(stringResource(R.string.settings_source_unprocessed), style = MaterialTheme.typography.bodyMedium)
-                            if (!unprocessedSupported) {
-                                Text(
-                                    stringResource(R.string.settings_source_unprocessed_unsupported),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    },
-                    enabled = unprocessedSupported,
-                    onClick = { vm.setCaptureSource(AudioCaptureSource.UNPROCESSED); sourceExpanded = false },
-                )
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.settings_source_voice_communication), style = MaterialTheme.typography.bodyMedium) },
-                    onClick = { vm.setCaptureSource(AudioCaptureSource.VOICE_COMMUNICATION); sourceExpanded = false },
-                )
-            }
-            SettingDropdown(
-                label = stringResource(R.string.settings_preset_label),
-                value = stringResource(
-                    when (mic.preset) {
-                        ProcessingPreset.SPEECH -> R.string.settings_preset_speech
-                        ProcessingPreset.RAW -> R.string.settings_preset_raw
-                    }
-                ),
-                expanded = presetExpanded,
-                onExpandedChange = { presetExpanded = it },
-                onDismiss = { presetExpanded = false },
-            ) {
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.settings_preset_speech), style = MaterialTheme.typography.bodyMedium) },
-                    onClick = { vm.setProcessingPreset(ProcessingPreset.SPEECH); presetExpanded = false },
-                )
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.settings_preset_raw), style = MaterialTheme.typography.bodyMedium) },
-                    onClick = { vm.setProcessingPreset(ProcessingPreset.RAW); presetExpanded = false },
-                )
-            }
-            // Same whole-row toggle as "Keep screen on": 48dp target, one TalkBack node.
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
+            val sourceLabel = stringResource(
+                when (mic.source) {
+                    AudioCaptureSource.VOICE_RECOGNITION -> R.string.settings_source_voice_recognition
+                    AudioCaptureSource.MIC -> R.string.settings_source_mic
+                    AudioCaptureSource.UNPROCESSED -> R.string.settings_source_unprocessed
+                    AudioCaptureSource.VOICE_COMMUNICATION -> R.string.settings_source_voice_communication
+                }
+            )
+            val advancedShape = RoundedCornerShape(8.dp)
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .toggleable(
-                        value = mic.denoise,
-                        role = Role.Switch,
-                        onValueChange = vm::setDenoise,
-                    )
-                    .padding(vertical = 4.dp),
+                    .clip(advancedShape)
+                    .border(1.dp, MaterialTheme.colorScheme.outline, advancedShape),
             ) {
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        stringResource(R.string.settings_denoise),
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        stringResource(R.string.settings_denoise_hint),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .clickable(role = Role.Button, onClick = { advancedAudioExpanded = !advancedAudioExpanded })
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                ) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            stringResource(R.string.settings_advanced_audio_title),
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            sourceLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Icon(
+                        imageVector = if (advancedAudioExpanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                        contentDescription = stringResource(if (advancedAudioExpanded) R.string.action_collapse else R.string.action_expand),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                Switch(checked = mic.denoise, onCheckedChange = null)
-            }
-            Text(
-                stringResource(R.string.settings_mic_applies_next_start),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            // What the system actually opened (USB/BT can be refused per source): only shown
-            // while a live stream has the mic, so the line never goes stale.
-            routedInput?.let { name ->
-                Text(
-                    stringResource(R.string.settings_active_input, name),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                AnimatedVisibility(visible = advancedAudioExpanded) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
+                    ) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+                        SettingDropdown(
+                            label = stringResource(R.string.settings_source_label),
+                            value = sourceLabel,
+                            expanded = sourceExpanded,
+                            onExpandedChange = { sourceExpanded = it },
+                            onDismiss = { sourceExpanded = false },
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.settings_source_voice_recognition), style = MaterialTheme.typography.bodyMedium) },
+                                onClick = { vm.setCaptureSource(AudioCaptureSource.VOICE_RECOGNITION); sourceExpanded = false },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.settings_source_mic), style = MaterialTheme.typography.bodyMedium) },
+                                onClick = { vm.setCaptureSource(AudioCaptureSource.MIC); sourceExpanded = false },
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Column {
+                                        Text(stringResource(R.string.settings_source_unprocessed), style = MaterialTheme.typography.bodyMedium)
+                                        if (!unprocessedSupported) {
+                                            Text(
+                                                stringResource(R.string.settings_source_unprocessed_unsupported),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                    }
+                                },
+                                enabled = unprocessedSupported,
+                                onClick = { vm.setCaptureSource(AudioCaptureSource.UNPROCESSED); sourceExpanded = false },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.settings_source_voice_communication), style = MaterialTheme.typography.bodyMedium) },
+                                onClick = { vm.setCaptureSource(AudioCaptureSource.VOICE_COMMUNICATION); sourceExpanded = false },
+                            )
+                        }
+                        Text(
+                            stringResource(R.string.settings_source_hint),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
             }
         }
 
@@ -309,6 +316,7 @@ fun SettingsScreen(
             // row and TalkBack reads one "switch, on/off" node with its label.
             Row(
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .toggleable(
@@ -331,20 +339,24 @@ fun SettingsScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                Switch(checked = keepScreenOn, onCheckedChange = null)
+                JokoSwitch(checked = keepScreenOn, onCheckedChange = null)
             }
         }
 
         FieldGroup(stringResource(R.string.settings_group_legal)) {
-            Text(
-                lameNotice ?: stringResource(R.string.settings_lame_unavailable),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            LegalNoticeSpoiler(
+                title = stringResource(R.string.settings_legal_lame_title),
+                subtitle = stringResource(R.string.settings_legal_lame_license),
+                body = lameNotice ?: stringResource(R.string.settings_lame_unavailable),
+                expanded = lameExpanded,
+                onToggle = { lameExpanded = !lameExpanded },
             )
-            Text(
-                rnnoiseNotice ?: stringResource(R.string.settings_rnnoise_unavailable),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            LegalNoticeSpoiler(
+                title = stringResource(R.string.settings_legal_deepfilternet_title),
+                subtitle = stringResource(R.string.settings_legal_deepfilternet_license),
+                body = deepFilterNotice ?: stringResource(R.string.settings_deepfilternet_unavailable),
+                expanded = deepFilterExpanded,
+                onToggle = { deepFilterExpanded = !deepFilterExpanded },
             )
             Text(
                 stringResource(R.string.settings_cleartext_note),
@@ -400,52 +412,112 @@ fun SettingsScreen(
     }
 }
 
-/** Read-only dropdown field used for the microphone settings. [content] is the menu (its items
- *  call the ViewModel and collapse the menu). One helper: the styled field was identical for
- *  every dropdown here. */
-@OptIn(ExperimentalMaterial3Api::class)
+/** Prominent readout for the live routed microphone (or the selected standby mic). */
 @Composable
-private fun SettingDropdown(
-    label: String,
-    value: String,
-    expanded: Boolean,
-    onExpandedChange: (Boolean) -> Unit,
-    onDismiss: () -> Unit,
-    content: @Composable () -> Unit,
+private fun ActiveInputCard(
+    routedInput: String?,
+    fallbackLabel: String,
 ) {
-    ExposedDropdownMenuBox(
-        expanded = expanded,
-        onExpandedChange = onExpandedChange,
+    val isLive = routedInput != null
+    val shape = RoundedCornerShape(8.dp)
+    val bg = if (isLive) MaterialTheme.colorScheme.secondary.copy(alpha = 0.12f)
+    else MaterialTheme.colorScheme.surfaceVariant
+    val border = if (isLive) MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f)
+    else MaterialTheme.colorScheme.outline
+    val dot = if (isLive) MaterialTheme.colorScheme.secondary
+    else MaterialTheme.colorScheme.outlineVariant
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(bg)
+            .border(1.dp, border, shape)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
     ) {
-        OutlinedTextField(
-            value = value,
-            onValueChange = {},
-            readOnly = true,
-            label = { Text(label) },
-            singleLine = true,
-            shape = RoundedCornerShape(8.dp),
-            trailingIcon = {
-                ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded)
-            },
-            textStyle = MaterialTheme.typography.bodyMedium,
-            colors = TextFieldDefaults.colors(
-                focusedContainerColor = MaterialTheme.colorScheme.surface,
-                unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-                disabledContainerColor = MaterialTheme.colorScheme.surface,
-                focusedIndicatorColor = MaterialTheme.colorScheme.primary,
-                unfocusedIndicatorColor = MaterialTheme.colorScheme.outline,
-                focusedTextColor = MaterialTheme.colorScheme.onSurface,
-                unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
-                cursorColor = MaterialTheme.colorScheme.primary,
-            ),
+        Box(
+            Modifier
+                .size(10.dp)
+                .background(dot, CircleShape),
+        )
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = stringResource(
+                    if (isLive) R.string.settings_active_input_label
+                    else R.string.settings_active_input_standby_label,
+                ),
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = if (isLive) MaterialTheme.colorScheme.onSecondaryContainer
+                else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = routedInput ?: fallbackLabel,
+                style = if (isLive) MaterialTheme.typography.titleMedium
+                else MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+        }
+    }
+}
+
+/** Collapsible license notice box (one per bundled third-party module). */
+@Composable
+private fun LegalNoticeSpoiler(
+    title: String,
+    subtitle: String,
+    body: String,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+) {
+    val shape = RoundedCornerShape(8.dp)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .border(1.dp, MaterialTheme.colorScheme.outline, shape),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
             modifier = Modifier
                 .fillMaxWidth()
-                .menuAnchor(),
-        )
-        ExposedDropdownMenu(
-            expanded = expanded,
-            onDismissRequest = onDismiss,
-            content = { content() },
-        )
+                .heightIn(min = 48.dp)
+                .clickable(role = Role.Button, onClick = onToggle)
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+        ) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Icon(
+                imageVector = if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                contentDescription = stringResource(if (expanded) R.string.action_collapse else R.string.action_expand),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        AnimatedVisibility(visible = expanded) {
+            Column {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+                Text(
+                    body,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(12.dp),
+                )
+            }
+        }
     }
 }

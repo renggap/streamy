@@ -11,6 +11,7 @@ import androidx.lifecycle.viewModelScope
 import com.streamy.app.BuildConfig
 import com.streamy.app.R
 import com.streamy.app.audio.AudioCaptureSource
+import com.streamy.app.audio.DenoiseStrength
 import com.streamy.app.audio.LevelSnapshot
 import com.streamy.app.audio.ProcessingPreset
 import com.streamy.app.data.AudioConfig
@@ -27,6 +28,7 @@ import com.streamy.app.service.MicSettings
 import com.streamy.app.service.RecordState
 import com.streamy.app.service.ServiceController
 import com.streamy.app.service.StreamState
+import com.streamy.app.service.StreamStats
 import com.streamy.app.service.TitleAck
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -91,6 +93,10 @@ class StreamyViewModel(app: Application) : AndroidViewModel(app) {
     private val _streamState = MutableStateFlow<StreamState>(StreamState.Idle)
     val streamState: StateFlow<StreamState> = _streamState.asStateFlow()
 
+    // Mirror of StreamService.stats (~1 Hz transfer speed + total bytes), pushed from MainActivity.
+    private val _streamStats = MutableStateFlow(StreamStats())
+    val streamStats: StateFlow<StreamStats> = _streamStats.asStateFlow()
+
     // Mirror of StreamService.levels, pushed from MainActivity. Null when idle.
     private val _levels = MutableStateFlow<LevelSnapshot?>(null)
     val levels: StateFlow<LevelSnapshot?> = _levels.asStateFlow()
@@ -143,8 +149,8 @@ class StreamyViewModel(app: Application) : AndroidViewModel(app) {
         else list.firstOrNull { it.id == id } ?: snap?.takeIf { it.id == id }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
-    /** Keep-screen-on while Live (Settings toggle). Default off: it costs battery. */
-    private val _keepScreenOn = MutableStateFlow(uiPrefs.getBoolean(KEY_KEEP_SCREEN_ON, false))
+    /** Keep-screen-on while Live (Settings toggle). Default on so the console stays visible. */
+    private val _keepScreenOn = MutableStateFlow(uiPrefs.getBoolean(KEY_KEEP_SCREEN_ON, true))
     val keepScreenOn: StateFlow<Boolean> = _keepScreenOn.asStateFlow()
 
     // Double-tap guards: START intents are async, so the UI keeps showing Start until the
@@ -168,8 +174,9 @@ class StreamyViewModel(app: Application) : AndroidViewModel(app) {
         MicSettings(
             deviceName = prefs.getString(KEY_DEVICE, null)?.takeIf { s -> s.isNotBlank() },
             source = AudioCaptureSource.parse(prefs.getString(KEY_SOURCE, null)),
-            preset = ProcessingPreset.parse(prefs.getString(KEY_PRESET, null)),
+            preset = ProcessingPreset.SPEECH,
             denoise = prefs.getBoolean(KEY_DENOISE, false),
+            denoiseStrength = DenoiseStrength.parse(prefs.getString(KEY_DENOISE_STRENGTH, null)),
         )
     )
     val micSettings: StateFlow<MicSettings> = _micSettings.asStateFlow()
@@ -233,9 +240,12 @@ class StreamyViewModel(app: Application) : AndroidViewModel(app) {
         // Compare against the on-air profile's CURRENT row (not the selection): while Live the
         // profile can still be edited (server fields included — the handshake already used the
         // old ones), and any persisted change only applies on the next start.
+        // Denoise toggle and strength apply live without restarting.
         val current = snapshot?.let { s -> list.firstOrNull { it.id == s.id } }
+        val restartMicChanged = startMic != null &&
+            (mic.deviceName != startMic.deviceName || mic.source != startMic.source)
         state is StreamState.Live && snapshot != null && current != null &&
-            (current != snapshot || mic != startMic)
+            (current != snapshot || restartMicChanged)
     }.distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
@@ -417,8 +427,8 @@ class StreamyViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setInputDevice(name: String?) = updateMic { it.copy(deviceName = name?.takeIf { n -> n.isNotBlank() }) }
     fun setCaptureSource(source: AudioCaptureSource) = updateMic { it.copy(source = source) }
-    fun setProcessingPreset(preset: ProcessingPreset) = updateMic { it.copy(preset = preset) }
     fun setDenoise(on: Boolean) = updateMic { it.copy(denoise = on) }
+    fun setDenoiseStrength(strength: DenoiseStrength) = updateMic { it.copy(denoiseStrength = strength) }
 
     private fun updateMic(edit: (MicSettings) -> MicSettings) {
         val next = edit(_micSettings.value)
@@ -427,8 +437,8 @@ class StreamyViewModel(app: Application) : AndroidViewModel(app) {
             prefs.edit()
                 .putString(KEY_DEVICE, next.deviceName)
                 .putString(KEY_SOURCE, next.source.name)
-                .putString(KEY_PRESET, next.preset.name)
                 .putBoolean(KEY_DENOISE, next.denoise)
+                .putString(KEY_DENOISE_STRENGTH, next.denoiseStrength.name)
                 .apply()
         }
     }
@@ -727,6 +737,14 @@ class StreamyViewModel(app: Application) : AndroidViewModel(app) {
     fun onServiceStateChanged(state: StreamState) {
         if (state != _streamState.value) streamStartGuardUntil = 0L
         _streamState.value = state
+        if (state is StreamState.Idle || state is StreamState.Error) {
+            _streamStats.value = StreamStats()
+        }
+    }
+
+    /** ServiceConnection pushes the service's ~1 Hz transfer stats in here. */
+    fun onStreamStats(stats: StreamStats) {
+        _streamStats.value = stats
     }
 
     /** ServiceConnection pushes the service's level snapshots in here. */
@@ -780,8 +798,9 @@ class StreamyViewModel(app: Application) : AndroidViewModel(app) {
         private const val KEY_GAIN = "gain"
         private const val KEY_DEVICE = "input_device_name"
         private const val KEY_SOURCE = "capture_source"
-        private const val KEY_PRESET = "processing_preset"
+        // Keep legacy pref key so upgrading users preserve their noise-suppression toggle.
         private const val KEY_DENOISE = "rnnoise_denoise"
+        private const val KEY_DENOISE_STRENGTH = "denoise_strength"
         private const val KEY_SELECTED_PROFILE = "selected_profile_id"
         private const val KEY_STREAM_PROFILE = "stream_profile_id"
         private const val KEY_KEEP_SCREEN_ON = "keep_screen_on_live"

@@ -25,4 +25,13 @@ class LevelTapTest {
         assertThat(out.min()).isAtLeast(-1.0f)
         assertThat(out.max()).isAtMost(1.0f)
     }
+    @Test fun decimate_preserves_signed_peak_within_each_bucket() {
+        val pcm = ShortArray(960)
+        pcm[105] = 24000     // bucket 10 (100..109) positive spike
+        pcm[505] = -28000    // bucket 50 (500..509) negative spike
+        val out = LevelTap.decimate(pcm, points = 96)
+        assertThat(out[10]).isWithin(0.001f).of(24000f / 32768f)
+        assertThat(out[50]).isWithin(0.001f).of(-28000f / 32768f)
+        assertThat(out[0]).isEqualTo(0f)
+    }
 }

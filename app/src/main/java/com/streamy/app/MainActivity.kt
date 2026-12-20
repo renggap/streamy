@@ -34,11 +34,14 @@ import com.streamy.app.service.RecordState
 import com.streamy.app.service.ServiceController
 import com.streamy.app.service.StreamService
 import com.streamy.app.service.StreamState
+import com.streamy.app.service.StreamStats
 import com.streamy.app.ui.StreamyNavigation
 import com.streamy.app.ui.StreamyTheme
 import com.streamy.app.ui.StreamyViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /**
@@ -99,6 +102,7 @@ class MainActivity : ComponentActivity() {
             streamCollectors = lifecycleScope.launch {
                 repeatOnLifecycle(Lifecycle.State.STARTED) {
                     launch { s.state.collect { vm.onServiceStateChanged(it) } }
+                    launch { s.stats.collect { vm.onStreamStats(it) } }
                     launch { s.levels.collect { vm.onLevels(it) } }
                     launch {
                         s.isRecording.combine(s.recordingPath) { on, path -> on to path }
@@ -111,6 +115,11 @@ class MainActivity : ComponentActivity() {
                     // service's micGain on bind — before any start — so the first frame is never
                     // at unity by mistake. Gain can only change while the UI is visible.
                     launch { vm.micGain.collect { s.setMicGain(it) } }
+                    launch {
+                        vm.micSettings.map { it.denoise to it.denoiseStrength }
+                            .distinctUntilChanged()
+                            .collect { (on, strength) -> s.setDenoise(on, strength) }
+                    }
                 }
             }
         }
@@ -119,6 +128,7 @@ class MainActivity : ComponentActivity() {
             streamCollectors?.cancel()
             streamCollectors = null
             vm.onServiceStateChanged(StreamState.Idle)
+            vm.onStreamStats(StreamStats())
         }
     }
 
@@ -130,6 +140,11 @@ class MainActivity : ComponentActivity() {
                 repeatOnLifecycle(Lifecycle.State.STARTED) {
                     launch { s.state.collect { vm.onRecordStateChanged(it) } }
                     launch { vm.micGain.collect { s.setMicGain(it) } }
+                    launch {
+                        vm.micSettings.map { it.denoise to it.denoiseStrength }
+                            .distinctUntilChanged()
+                            .collect { (on, strength) -> s.setDenoise(on, strength) }
+                    }
                 }
             }
         }

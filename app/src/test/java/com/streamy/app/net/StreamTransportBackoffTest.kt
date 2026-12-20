@@ -268,6 +268,49 @@ class StreamTransportBackoffTest {
         ownScope.cancel()
     }
 
+    @Test fun bytes_sent_counts_only_delivered_frames() {
+        val ownScope = CoroutineScope(Job() + Dispatchers.Default)
+        val delivered = java.util.concurrent.atomic.AtomicInteger(0)
+        var failThird = true
+        lateinit var t: StreamTransport
+        t = StreamTransport(
+            scope = ownScope,
+            connect = { },
+            send = { frame ->
+                val n = delivered.incrementAndGet()
+                if (failThird && n == 3) {
+                    failThird = false
+                    throw java.io.IOException("transient drop")
+                }
+                check(frame.isNotEmpty())
+            },
+            onState = { },
+            backoffMs = { 5L },
+            capacity = 2,
+        )
+        // Before start, fill capacity (2 accepted, 1 dropped): dropped frame must not count.
+        t.enqueue(ByteArray(100))
+        t.enqueue(ByteArray(250))
+        t.enqueue(ByteArray(999))
+        assertThat(t.droppedFrames).isEqualTo(1L)
+        assertThat(t.bytesSent).isEqualTo(0L)
+
+        // Start clears pre-reconnect backlog, then live frames are sent and counted.
+        t.start()
+        waitUntil(cond = { delivered.get() == 0 && t.bytesSent == 0L })
+        Thread.sleep(20)
+        t.enqueue(ByteArray(120))
+        t.enqueue(ByteArray(80))
+        waitUntil(cond = { t.bytesSent == 200L })
+        // 3rd send throws: must NOT add 400 bytes to bytesSent.
+        t.enqueue(ByteArray(400))
+        waitUntil(cond = { delivered.get() >= 3 })
+        Thread.sleep(30)
+        assertThat(t.bytesSent).isEqualTo(200L)
+        t.stop()
+        ownScope.cancel()
+    }
+
     // ---- Test harness: a real transport on a tiny injected delay ladder ----
 
     /** [sleepLog] records every ms value actually passed to delay(); [reportedLog] records every

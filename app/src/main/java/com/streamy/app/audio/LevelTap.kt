@@ -1,5 +1,6 @@
 package com.streamy.app.audio
 
+import kotlin.math.abs
 import kotlin.math.log10
 import kotlin.math.max
 import kotlin.math.sqrt
@@ -9,7 +10,8 @@ import kotlin.math.sqrt
  * the raw PCM ShortArray before it reaches [Encoder]; does not touch the MP3/AAC path.
  *
  *  - [rmsDb]: RMS level in dBFS, floored at -90 (silence).
- *  - [decimate]: point-count waveform decimation to [-1,1] floats for the scope view.
+ *  - [decimate]: signed-peak-per-bucket waveform decimation to [-1,1] floats so speech
+ *    peaks inside a window are never missed by landing on a zero-crossing.
  */
 object LevelTap {
     private const val FLOOR_DB = -90.0f
@@ -25,11 +27,24 @@ object LevelTap {
     }
 
     fun decimate(pcm: ShortArray, points: Int): FloatArray {
+        if (points <= 0) return FloatArray(0)
         val out = FloatArray(points)
         if (pcm.isEmpty()) return out
+        val n = pcm.size
         for (i in 0 until points) {
-            val src = (i * (pcm.size - 1)) / (points - 1).coerceAtLeast(1)
-            out[i] = pcm[src].toFloat() / 32768.0f
+            val start = (i * n) / points
+            val end = max(((i + 1) * n) / points, start + 1).coerceAtMost(n)
+            var peak = 0
+            var peakAbs = -1
+            for (j in start until end) {
+                val v = pcm[j].toInt()
+                val a = abs(v)
+                if (a > peakAbs) {
+                    peakAbs = a
+                    peak = v
+                }
+            }
+            out[i] = (peak.toFloat() / 32768.0f).coerceIn(-1.0f, 1.0f)
         }
         return out
     }

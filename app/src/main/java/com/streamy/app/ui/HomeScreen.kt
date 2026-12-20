@@ -1,6 +1,14 @@
 package com.streamy.app.ui
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -8,16 +16,20 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
@@ -34,22 +46,36 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.streamy.app.R
+import com.streamy.app.audio.DenoiseStrength
 import com.streamy.app.data.db.ProfileEntity
 import com.streamy.app.service.RecordState
 import com.streamy.app.service.StreamState
+import com.streamy.app.service.StreamStats
+import com.streamy.app.service.formatDataQuota
+import com.streamy.app.service.formatTransferSpeed
+import kotlin.math.PI
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 /*
  * JokoUI daylight console: slate-50 page, white rounded-xl cards, lime primary actions,
@@ -83,6 +109,8 @@ fun HomeScreen(
     val recordState by vm.recordState.collectAsStateWithLifecycle()
 
     val nowPlaying by vm.nowPlaying.collectAsStateWithLifecycle()
+    val mic by vm.micSettings.collectAsStateWithLifecycle()
+    val streamStats by vm.streamStats.collectAsStateWithLifecycle()
 
     val isLive = state is StreamState.Live
     val isBusy = state is StreamState.Connecting || state is StreamState.Reconnecting
@@ -110,7 +138,12 @@ fun HomeScreen(
         ) {
             Masthead()
 
-            StateBadge(state = state)
+            if (needsRestart) {
+                JokoAlert(
+                    text = stringResource(R.string.home_needs_restart),
+                    color = MaterialTheme.colorScheme.tertiary,
+                )
+            }
 
             if (isLive && droppedFrames > 0L) {
                 val n = droppedFrames.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
@@ -121,7 +154,27 @@ fun HomeScreen(
             }
 
             // 1 · Broadcast — the hero tally card.
-            JokoSectionHead(index = 1, title = stringResource(R.string.home_section_broadcast))
+            JokoSectionHead(
+                index = 1,
+                title = stringResource(R.string.home_section_broadcast),
+                trailing = {
+                    when {
+                        isLive -> LiveEnergyIndicator()
+                        isBusy -> Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                        ) {
+                            JokoPulseRing(MaterialTheme.colorScheme.tertiary, size = 14.dp)
+                            Text(
+                                text = stateLabel(state),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.tertiary,
+                            )
+                        }
+                    }
+                },
+            )
             JokoCard {
                 HeroControl(
                     state = state,
@@ -130,6 +183,9 @@ fun HomeScreen(
                     onStop = vm::stop,
                     onRetry = vm::retry,
                 )
+                if (state is StreamState.Live || state is StreamState.Reconnecting) {
+                    BroadcastStatsStrip(stats = streamStats)
+                }
                 if (showNowPlaying) {
                     NowPlayingSection(
                         text = nowPlaying,
@@ -138,6 +194,12 @@ fun HomeScreen(
                         onUpdate = { vm.updateNowPlaying(nowPlaying) },
                     )
                 }
+                DenoiseControl(
+                    enabled = mic.denoise,
+                    strength = mic.denoiseStrength,
+                    onToggle = vm::setDenoise,
+                    onStrengthChange = vm::setDenoiseStrength,
+                )
             }
 
             // 2 · Signal — meter + mic in one card.
@@ -159,13 +221,6 @@ fun HomeScreen(
                     hasProfile = hasProfile,
                     onToggleRecorder = vm::toggleStandaloneRecording,
                     onToggleLiveRecording = vm::toggleRecording,
-                )
-            }
-
-            if (needsRestart) {
-                JokoAlert(
-                    text = stringResource(R.string.home_needs_restart),
-                    color = MaterialTheme.colorScheme.tertiary,
                 )
             }
 
@@ -204,16 +259,19 @@ fun HomeScreen(
 internal fun ErrorText.message(): String =
     if (args.isEmpty()) stringResource(messageRes) else stringResource(messageRes, *args.toTypedArray())
 
-// ---- Masthead: eyebrow pill + foreground title + muted subtitle ----
+// ---- Masthead: foreground title + muted subtitle ----
 
 @Composable
 private fun Masthead() {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        JokoEyebrow(stringResource(R.string.home_eyebrow))
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(
             text = stringResource(R.string.brand_name),
-            style = MaterialTheme.typography.headlineLarge,
-            fontWeight = FontWeight.Bold,
+            style = MaterialTheme.typography.headlineLarge.copy(
+                fontFamily = StreamyType.Brand,
+                fontWeight = FontWeight.Normal,
+                fontSize = 34.sp,
+                letterSpacing = 0.5.sp,
+            ),
             color = MaterialTheme.colorScheme.onBackground,
         )
         Text(
@@ -224,34 +282,85 @@ private fun Masthead() {
     }
 }
 
-// ---- State badge (JokoUI dot badge with tally semantics) ----
+// ---- Sleek pulsing energy indicator shown above Broadcast when Live ----
 
 @Composable
-private fun StateBadge(state: StreamState) {
-    val tone = state.tone()
-    val label = stateLabel(state)
-    // ON AIR is red — the broadcast tally colour, matching the Stop button and the sticky
-    // banner (green read as "OK/idle" and clashed with the red Stop).
-    val dotColor = when (tone) {
-        PillTone.Live -> MaterialTheme.colorScheme.error
-        PillTone.Busy -> MaterialTheme.colorScheme.tertiary
-        PillTone.Error -> MaterialTheme.colorScheme.error
-        PillTone.Idle -> MaterialTheme.colorScheme.outlineVariant
-    }
+private fun LiveEnergyIndicator() {
+    val color = MaterialTheme.colorScheme.error
+    val onAirLabel = stringResource(R.string.state_on_air)
+    val transition = rememberInfiniteTransition(label = "live-energy")
+    val phase by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1_600, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "energy-phase",
+    )
+
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier
+            .height(28.dp)
+            .clip(RoundedCornerShape(50))
+            .background(color.copy(alpha = 0.10f))
+            .border(1.dp, color.copy(alpha = 0.28f), RoundedCornerShape(50))
+            .padding(horizontal = 10.dp)
+            .semantics {
+                contentDescription = onAirLabel
+                liveRegion = LiveRegionMode.Polite
+            },
     ) {
-        JokoDotBadge(
-            text = label,
-            dotColor = dotColor,
-            pulse = tone == PillTone.Live,
-            // Polite live region: TalkBack announces "On air" / "Reconnecting…" as it happens,
-            // without the user having to move focus to the badge.
-            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-        )
-        if (tone == PillTone.Busy) {
-            JokoPulseRing(dotColor, size = 12.dp)
+        // Layered pulsing energy orb: two staggered ripple rings + breathing glow + solid core.
+        Canvas(modifier = Modifier.size(18.dp)) {
+            val center = Offset(size.width / 2f, size.height / 2f)
+            val maxR = size.minDimension / 2f
+            for (offset in floatArrayOf(0f, 0.5f)) {
+                val p = (phase + offset) % 1f
+                val ringR = maxR * (0.34f + 0.64f * p)
+                val ringAlpha = (1f - p) * (1f - p) * 0.72f
+                drawCircle(
+                    color = color.copy(alpha = ringAlpha),
+                    radius = ringR,
+                    center = center,
+                    style = Stroke(width = 1.6.dp.toPx()),
+                )
+            }
+            val breathe = 0.5f + 0.5f * sin(phase * 2.0 * PI).toFloat()
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(color.copy(alpha = 0.55f + 0.25f * breathe), Color.Transparent),
+                    center = center,
+                    radius = maxR * 0.85f,
+                ),
+                radius = maxR * 0.85f,
+                center = center,
+            )
+            drawCircle(
+                color = color,
+                radius = maxR * (0.28f + 0.06f * breathe),
+                center = center,
+            )
+        }
+        // Four sleek oscillating energy bars driven by the same phase.
+        Canvas(modifier = Modifier.width(20.dp).height(14.dp)) {
+            val barCount = 4
+            val gap = 2.dp.toPx()
+            val barW = (size.width - gap * (barCount - 1)) / barCount
+            val shifts = floatArrayOf(0.0f, 0.28f, 0.56f, 0.82f)
+            for (i in 0 until barCount) {
+                val wave = 0.5f + 0.5f * sin((phase + shifts[i]) * 2.0 * PI).toFloat()
+                val h = size.height * (0.28f + 0.70f * wave)
+                val x = i * (barW + gap)
+                drawRoundRect(
+                    color = color.copy(alpha = 0.70f + 0.30f * wave),
+                    topLeft = Offset(x, (size.height - h) / 2f),
+                    size = Size(barW, h),
+                    cornerRadius = CornerRadius(barW / 2f, barW / 2f),
+                )
+            }
         }
     }
 }
@@ -545,6 +654,122 @@ private fun NowPlayingSection(
         ),
         modifier = Modifier.fillMaxWidth(),
     )
+}
+
+// ---- Live transfer speed + cumulative quota ----
+
+@Composable
+private fun BroadcastStatsStrip(stats: StreamStats) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(8.dp))
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                stringResource(R.string.home_stat_speed),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                formatTransferSpeed(stats.bytesPerSec),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+        }
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                stringResource(R.string.home_stat_quota),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                formatDataQuota(stats.totalBytes),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+        }
+    }
+}
+
+// ---- Noise suppression (moved from Settings for quick access on air-prep) ----
+
+@Composable
+private fun DenoiseControl(
+    enabled: Boolean,
+    strength: DenoiseStrength,
+    onToggle: (Boolean) -> Unit,
+    onStrengthChange: (DenoiseStrength) -> Unit,
+) {
+    var strengthExpanded by remember { mutableStateOf(false) }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .toggleable(
+                    value = enabled,
+                    role = Role.Switch,
+                    onValueChange = onToggle,
+                )
+                .padding(vertical = 4.dp),
+        ) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    stringResource(R.string.settings_denoise),
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    stringResource(R.string.settings_denoise_hint),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            JokoSwitch(checked = enabled, onCheckedChange = null)
+        }
+        if (enabled) {
+            SettingDropdown(
+                label = stringResource(R.string.settings_denoise_strength_label),
+                value = stringResource(
+                    when (strength) {
+                        DenoiseStrength.MILD -> R.string.settings_denoise_strength_mild
+                        DenoiseStrength.BALANCED -> R.string.settings_denoise_strength_balanced
+                        DenoiseStrength.STRONG -> R.string.settings_denoise_strength_strong
+                        DenoiseStrength.MAXIMUM -> R.string.settings_denoise_strength_maximum
+                    }
+                ),
+                expanded = strengthExpanded,
+                onExpandedChange = { strengthExpanded = it },
+                onDismiss = { strengthExpanded = false },
+            ) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.settings_denoise_strength_mild), style = MaterialTheme.typography.bodyMedium) },
+                    onClick = { onStrengthChange(DenoiseStrength.MILD); strengthExpanded = false },
+                )
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.settings_denoise_strength_balanced), style = MaterialTheme.typography.bodyMedium) },
+                    onClick = { onStrengthChange(DenoiseStrength.BALANCED); strengthExpanded = false },
+                )
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.settings_denoise_strength_strong), style = MaterialTheme.typography.bodyMedium) },
+                    onClick = { onStrengthChange(DenoiseStrength.STRONG); strengthExpanded = false },
+                )
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.settings_denoise_strength_maximum), style = MaterialTheme.typography.bodyMedium) },
+                    onClick = { onStrengthChange(DenoiseStrength.MAXIMUM); strengthExpanded = false },
+                )
+            }
+        }
+    }
 }
 
 // ---- Mic volume (software gain) ----

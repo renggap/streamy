@@ -59,7 +59,8 @@ keystore (`streamy.keystore.file/.alias/.password`, optional `.keyPassword`).
 app/src/main/java/com/streamy/app/
   audio/   AudioCapture, AudioPipeline, Encoder, EncoderFactory, Mp3Encoder (JNI), AacEncoder,
            StreamSink (holds Mp3DirectSink / Mp3TranscodeSink), LevelTap/LevelFeed,
-           RnnoiseDenoiser (JNI into cpp/denoise; off unless MicSettings.denoise)
+           DeepFilterDenoiser (JNI into cpp/denoise + android-deepfilternet AAR; off unless
+           MicSettings.denoise), DenoiseStrength (attenuation limit presets)
   net/     UvoxClient (Ultravox 2.1 + XTEA), ShoutcastV1Client (v1 DJ login, dials port + 1),
            IcecastSourceClient (ICE/1.0), FallbackSourceClient (DJ port chain, sticky),
            PlainHttp (raw-socket title GETs), UpdateChecker (GitHub Releases updater),
@@ -72,12 +73,10 @@ app/src/main/java/com/streamy/app/
   ui/      StreamyNavigation, HomeScreen, ServerProfilesScreen, EditProfileScreen, SettingsScreen,
            BitrateChooser, VuMeter, Theme, JokoUI, StreamyViewModel, UiText, ErrorText
 app/src/main/cpp/    vendored libmp3lame 4.0 (encoder-only; config.h preconfigured, mpglib not
-                     vendored) + lame_jni.cpp; vendored rnnoise 0.2 (BSD-3-Clause;
-                     README.streamy.md has provenance; os_support.h is Streamy's because upstream
-                     takes it from Opus); denoise/ (streamy_denoise.c rate bridge, pure C,
-                     host-tested; denoise_jni.cpp)
+                     vendored) + lame_jni.cpp; denoise/ (streamy_denoise.c rate bridge for
+                     DeepFilterNet, pure C, host-tested; denoise_jni.cpp)
 app/src/main/res/    values/ (English default), values-in/ (Indonesian, full parity), xml/,
-                     raw/ (lame_notice.txt, rnnoise_notice.txt: never stripped)
+                     raw/ (lame_notice.txt, deepfilternet_notice.txt: never stripped)
 app/src/debug/       manifest overlay: usesCleartextTraffic="true" for LAN dev servers
 app/src/play/        manifest overlay: strips REQUEST_INSTALL_PACKAGES
 app/src/test/        JVM tests; silence.mp3 is a test fixture
@@ -92,15 +91,16 @@ web/                 static site on Cloudflare Pages, Bahasa Indonesia. Project 
                      `wrangler pages deploy web/ --project-name streamy-app`
 ```
 
-## Native code: denoise and rnnoise
+## Native code: denoise rate bridge
 
-RNNoise takes int16-scale floats at 48 kHz mono only; `cpp/denoise/streamy_denoise.c` does the
+DeepFilterNet (`io.github.kaleyravideo:android-deepfilternet`, `libdf.so`) takes 16-bit PCM mono
+at 48 kHz in 480-sample (10 ms) frames; `cpp/denoise/streamy_denoise.c` does the rate/framing
 bridging and must stay pure C so `app/scripts/denoise_host/run.sh` can test it on the host.
 
-**Two different proofs.** `run.sh` (plain, then once under ASan, see its header) proves the DSP:
-counts, flatness, latency, FIFO bounds. Only a full `:app:assembleDebug` proves the ARM build: the
-host is x86 and takes `vec_avx.h`, so it never compiles the `vec_neon.h` include chain that needs
-`os_support.h`. Run both after touching `cpp/denoise/` or `cpp/rnnoise/`.
+**Two different proofs.** `run.sh` (plain, then once under ASan/UBSan, see its header) proves the
+DSP: counts, flatness, latency, FIFO bounds, callback error propagation. A full `:app:assembleDebug`
+proves the JNI/NDK build, AAR resolution, and 16 KB page alignment with `libdf.so`. Run both after
+touching `cpp/denoise/`.
 
 Every failure mode so far has been silent: normalised input bypasses the network, a mis-normalised
 phase attenuates 44 dB with perfect sample counts, a wrong tap pairing droops treble while every
